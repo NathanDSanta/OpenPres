@@ -1,6 +1,8 @@
 pub mod audio;
 pub mod bible;
+pub mod convert;
 pub mod devices;
+pub mod import;
 pub mod library;
 pub mod live;
 pub mod macros;
@@ -120,6 +122,7 @@ pub fn build_router(state: SharedState) -> Router {
         .merge(system::routes())
         .merge(server::routes())
         .merge(library::routes())
+        .merge(import::routes())
         .merge(playlist::routes())
         .merge(themes::routes())
         .merge(devices::routes())
@@ -130,6 +133,7 @@ pub fn build_router(state: SharedState) -> Router {
         .merge(timers::routes())
         .merge(macros::routes())
         .merge(media::routes())
+        .merge(convert::routes())
         .merge(stream::routes())
         .merge(viewer::routes())
         .merge(translation::routes())
