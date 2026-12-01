@@ -1,0 +1,20 @@
+[package]
+name = "openpres-discord"
+description = "Discord bot for the OpenPres repositories: an /overview front end for openpres-dev."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "openpres-discord"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+openpres-botkit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serenity.workspace = true
+tokio.workspace = true
+chrono.workspace = true

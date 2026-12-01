@@ -113,7 +113,7 @@ Run anyway**).
 | [docs/UPDATES.md](docs/UPDATES.md) | How the server updates, automatic updates and the beta program |
 | [docs/WINDOWS-INSTALLER.md](docs/WINDOWS-INSTALLER.md) | The Windows installer's pages (server, other programs) and the tray icon |
 | [docs/RELEASING.md](docs/RELEASING.md) | Branches, versions, and how releases are made |
-| [docs/TELEGRAM.md](docs/TELEGRAM.md) | Merging pull requests from Telegram |
+| [docs/TELEGRAM.md](docs/TELEGRAM.md) | The Telegram and Discord bots (merging, releases, an overview) and `openpres-dev` |
 
 ## Building from source
 

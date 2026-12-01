@@ -1,0 +1,17 @@
+[Unit]
+Description=Discord bot for the OpenPres repositories
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# The token comes from this .env file, never from config.toml.
+# (The leading - means: don't fail if the file is missing; the bot then explains.)
+EnvironmentFile=-%h/.config/openpres-discord/.env
+# PATH so the bot can find openpres-dev in ~/.cargo/bin
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.cargo/bin/openpres-discord run
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
