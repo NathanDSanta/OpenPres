@@ -1,12 +1,12 @@
-//! Translation tracks (translation.rs): the settings, for the manager; and for phones (the
-//! Translation app, no login) the tracks and their sound while they're on.
+//! Translation channels (translation.rs): the settings, for the manager; and for phones (the
+//! Translation app, no login) the channels and their sound while they're on.
 
 use crate::{
     api::viewer::{flag, sound_until},
     audio::listen::Format,
     error::AppError,
     state::SharedState,
-    translation::{language, TranslationSettings, LANGUAGES},
+    translation::{TranslationSettings, LANGUAGES},
 };
 use axum::{
     extract::{Path, Query, State},
@@ -21,10 +21,10 @@ pub fn routes() -> Router<SharedState> {
     Router::new()
         .route("/translation", get(get_translation).put(put_translation))
         .route("/translation/tracks", get(tracks))
-        .route("/translation/tracks/:language/listen", get(listen))
+        .route("/translation/tracks/:key/listen", get(listen))
 }
 
-/// The settings, with what each track does now: whether phones hear it (and if not, why),
+/// The settings, with what each channel does now: whether phones hear it (and if not, why),
 /// and how many are listening.
 async fn status(s: &SharedState, settings: &TranslationSettings) -> Value {
     let reachable = s.config.read().await.remote_access;
@@ -55,16 +55,14 @@ async fn put_translation(State(s): State<SharedState>, Json(body): Json<Translat
     Ok(Json(status(&s, &settings).await))
 }
 
-/// For phones: every track, and whether it can be heard now.
+/// For phones: every channel, and whether it can be heard now. `id` is the key to listen
+/// with; `language` carries it too, for the apps (0.1) that listened by language.
 async fn tracks(State(s): State<SharedState>) -> Json<Value> {
     let settings = s.translation.settings().await;
     let tracks: Vec<Value> = settings
         .tracks
         .iter()
-        .filter_map(|t| {
-            let lang = language(&t.language)?;
-            Some(json!({ "language": lang.code, "name": lang.name, "live": t.sound().is_ok(), "captions": t.captions() }))
-        })
+        .map(|t| json!({ "id": t.id, "language": t.id, "lang": t.language, "name": t.name, "live": t.sound().is_ok(), "captions": t.captions() }))
         .collect();
     Json(json!({ "tracks": tracks }))
 }
@@ -85,22 +83,19 @@ fn yes() -> bool {
     true
 }
 
-/// A track's sound while it's on (see viewer::listen for the format). A phone is cut off when
-/// the track goes off or moves to another bus; it reconnects and finds out.
-async fn listen(State(s): State<SharedState>, Path(code): Path<String>, Query(q): Query<ListenQuery>) -> Result<Response, AppError> {
-    let lang = language(&code).ok_or_else(|| AppError::NotFound(format!("no {code} translation")))?;
+/// A channel's sound while it's on (see viewer::listen for the format). A phone is cut off
+/// when the channel goes off, moves to another bus or is removed; it reconnects and finds out.
+async fn listen(State(s): State<SharedState>, Path(key): Path<String>, Query(q): Query<ListenQuery>) -> Result<Response, AppError> {
     let settings = s.translation.settings().await;
-    let bus = settings
-        .track(lang.code)
-        .ok_or_else(|| AppError::NotFound(format!("no {} translation", lang.english)))?
-        .sound()
-        .map_err(|why| AppError::Conflict(format!("{} translation: {why}", lang.english)))?;
+    let track = settings.track(&key).ok_or_else(|| AppError::NotFound(format!("no translation channel {key:?}")))?;
+    let id = track.id.clone();
+    let bus = track.sound().map_err(|why| AppError::Conflict(format!("{}: {why}", track.name)))?;
     let format = Format::new(q.rate, q.mono)?;
     let rx = s.audio.feeds.listen(bus, format)?;
     let mut changes = s.translation.watch();
     let stop = async move {
         while changes.changed().await.is_ok() {
-            let same = changes.borrow().track(lang.code).map(|t| t.sound() == Ok(bus)).unwrap_or(false);
+            let same = changes.borrow().tracks.iter().find(|t| t.id == id).map(|t| t.sound() == Ok(bus)).unwrap_or(false);
             if !same {
                 return;
             }
