@@ -52,7 +52,23 @@ pub struct Group {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Slide {
+    #[serde(default)]
     pub text: String,
+    /// A picture from the media library that the slide shows (a page of an imported PDF
+    /// or PowerPoint). A slide has text, a picture, or both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<Uuid>,
+}
+
+impl Slide {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self { text: text.into(), image: None }
+    }
+
+    /// Nothing to show: the file format has no empty slides.
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.image.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +82,8 @@ pub struct Arrangement {
 pub struct FlatSlide {
     pub group: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -398,6 +416,7 @@ impl Presentation {
                 out.push(FlatSlide {
                     group: group.name.clone(),
                     text: slide.text.clone(),
+                    image: slide.image,
                 });
             }
         }

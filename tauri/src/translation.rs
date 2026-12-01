@@ -1,6 +1,7 @@
-//! Translation: language tracks that phones listen to (the OpenPres Translation app).
+//! Translation: channels that phones listen to (the OpenPres Translation app).
 //!
-//! A track is one language, and it gets its sound one of two ways:
+//! The admin adds a channel per interpreter (any number, up to 16; each has a name phones
+//! show and, optionally, a language), and each gets its sound one of two ways:
 //! - **manual**: someone interprets live into a microphone plugged into this computer. That
 //!   input goes to a bus like any other (Audio page), and the track plays the bus.
 //! - **automatic**: the computer translates another bus by itself (speech recognition, machine
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tokio::sync::{watch, RwLock};
 
-/// A language a track can be in.
+/// A language a channel can be in (for the picker, and for the automatic mode later).
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Language {
     /// ISO 639-1 (es).
@@ -26,12 +27,51 @@ pub struct Language {
     pub english: &'static str,
 }
 
-/// The languages there are tracks for. One for now.
-pub const LANGUAGES: &[Language] = &[Language { code: "es", name: "Español", english: "Spanish" }];
+const fn lang(code: &'static str, name: &'static str, english: &'static str) -> Language {
+    Language { code, name, english }
+}
+
+/// The languages to choose from (a channel can also have none: any other language).
+pub const LANGUAGES: &[Language] = &[
+    lang("es", "Español", "Spanish"),
+    lang("en", "English", "English"),
+    lang("ro", "Română", "Romanian"),
+    lang("pt", "Português", "Portuguese"),
+    lang("fr", "Français", "French"),
+    lang("de", "Deutsch", "German"),
+    lang("it", "Italiano", "Italian"),
+    lang("ca", "Català", "Catalan"),
+    lang("eu", "Euskara", "Basque"),
+    lang("gl", "Galego", "Galician"),
+    lang("nl", "Nederlands", "Dutch"),
+    lang("pl", "Polski", "Polish"),
+    lang("uk", "Українська", "Ukrainian"),
+    lang("ru", "Русский", "Russian"),
+    lang("bg", "Български", "Bulgarian"),
+    lang("hu", "Magyar", "Hungarian"),
+    lang("el", "Ελληνικά", "Greek"),
+    lang("tr", "Türkçe", "Turkish"),
+    lang("ar", "العربية", "Arabic"),
+    lang("fa", "فارسی", "Persian"),
+    lang("he", "עברית", "Hebrew"),
+    lang("hi", "हिन्दी", "Hindi"),
+    lang("ur", "اردو", "Urdu"),
+    lang("zh", "中文", "Chinese"),
+    lang("ja", "日本語", "Japanese"),
+    lang("ko", "한국어", "Korean"),
+    lang("vi", "Tiếng Việt", "Vietnamese"),
+    lang("tl", "Tagalog", "Tagalog"),
+    lang("id", "Bahasa Indonesia", "Indonesian"),
+    lang("sw", "Kiswahili", "Swahili"),
+    lang("am", "አማርኛ", "Amharic"),
+];
 
 pub fn language(code: &str) -> Option<&'static Language> {
     LANGUAGES.iter().find(|l| l.code == code)
 }
+
+/// The most channels there can be (one interpreter's bus each, and there are 16 buses).
+pub const MAX_CHANNELS: usize = 16;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,9 +83,19 @@ pub enum Mode {
     Automatic,
 }
 
+/// A translation channel: what phones list and listen to. The admin adds as many as they
+/// need (two interpreters into English, a Romanian one…).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
-    /// A code from LANGUAGES.
+    /// The key phones listen with: letters, digits and dashes, made from the language (or the
+    /// name) when the channel is added, and kept when it is renamed.
+    #[serde(default)]
+    pub id: String,
+    /// What phones show ("Español", "English (2)").
+    #[serde(default)]
+    pub name: String,
+    /// A code from LANGUAGES, or empty (another language).
+    #[serde(default)]
     pub language: String,
     /// Phones can listen while it's on.
     #[serde(default)]
@@ -62,8 +112,9 @@ pub struct Track {
 }
 
 impl Track {
-    fn new(language: &str) -> Self {
-        Self { language: language.into(), on: false, mode: Mode::Manual, bus: None, source_bus: None }
+    pub fn new(language: &str) -> Self {
+        let name = self::language(language).map(|l| l.name).unwrap_or_default();
+        Self { id: language.into(), name: name.into(), language: language.into(), on: false, mode: Mode::Manual, bus: None, source_bus: None }
     }
 
     /// The bus phones hear now, or why they hear nothing.
@@ -83,45 +134,95 @@ impl Track {
     }
 }
 
+/// Letters, digits and dashes, for a channel's key.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.to_lowercase().chars() {
+        let c = match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'ă' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            'ș' | 'ş' => 's',
+            'ț' | 'ţ' => 't',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    let out: String = out.trim_end_matches('-').chars().take(24).collect();
+    if out.is_empty() {
+        "channel".into()
+    } else {
+        out
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranslationSettings {
-    /// One per language, in the order of LANGUAGES.
+    /// The channels, in the order phones list them.
     pub tracks: Vec<Track>,
 }
 
 impl Default for TranslationSettings {
     fn default() -> Self {
-        Self { tracks: LANGUAGES.iter().map(|l| Track::new(l.code)).collect() }
+        Self { tracks: vec![Track::new("es")] }
     }
 }
 
 impl TranslationSettings {
-    /// Refuses unknown languages, repeats and buses that don't exist; adds a track (off) for
-    /// every language without one.
+    /// Gives new channels their key (and a name), keeps the keys of the others, and refuses
+    /// unknown languages and buses that don't exist.
     pub fn validate(&mut self) -> Result<(), AppError> {
-        let mut tracks = Vec::new();
-        for lang in LANGUAGES {
-            let mut same = self.tracks.iter().filter(|t| t.language == lang.code);
-            let track = same.next().cloned().unwrap_or_else(|| Track::new(lang.code));
-            if same.next().is_some() {
-                return Err(AppError::BadRequest(format!("two {} tracks", lang.english)));
+        if self.tracks.len() > MAX_CHANNELS {
+            return Err(AppError::BadRequest(format!("at most {MAX_CHANNELS} translation channels")));
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for (i, track) in self.tracks.iter_mut().enumerate() {
+            if !track.language.is_empty() && language(&track.language).is_none() {
+                return Err(AppError::BadRequest(format!("no language {:?}", track.language)));
+            }
+            track.name = track.name.trim().chars().take(40).collect();
+            if track.name.is_empty() {
+                track.name = language(&track.language).map(|l| l.name.to_string()).unwrap_or_else(|| format!("Channel {}", i + 1));
             }
             for bus in [track.bus, track.source_bus].into_iter().flatten() {
                 if !(1..=BUSES).contains(&bus) {
-                    return Err(AppError::BadRequest(format!("{}: there's no bus {bus}", lang.english)));
+                    return Err(AppError::BadRequest(format!("{}: there's no bus {bus}", track.name)));
                 }
             }
-            tracks.push(track);
+            if !track.id.is_empty() && !valid_id(&track.id) {
+                return Err(AppError::BadRequest(format!("{}: a channel's key is letters, digits and dashes", track.name)));
+            }
+            // A new channel (or a copy of another's key) gets a key of its own: its language
+            // (as older files and apps had it) or its name.
+            if track.id.is_empty() || ids.contains(&track.id) {
+                let base = match (track.id.is_empty(), track.language.is_empty()) {
+                    (false, _) => track.id.clone(),
+                    (true, false) => track.language.clone(),
+                    (true, true) => slug(&track.name),
+                };
+                track.id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !ids.contains(id)).expect("a free key");
+            }
+            ids.push(track.id.clone());
         }
-        if let Some(other) = self.tracks.iter().find(|t| language(&t.language).is_none()) {
-            return Err(AppError::BadRequest(format!("no {:?} translation yet", other.language)));
-        }
-        self.tracks = tracks;
         Ok(())
     }
 
-    pub fn track(&self, code: &str) -> Option<&Track> {
-        self.tracks.iter().find(|t| t.language == code)
+    /// The channel phones ask for: by its key, or (apps that knew one track per language)
+    /// the first one in that language.
+    pub fn track(&self, key: &str) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == key).or_else(|| self.tracks.iter().find(|t| t.language == key))
     }
 }
 
@@ -135,9 +236,14 @@ pub struct Translation {
 impl Translation {
     pub fn load(path: PathBuf) -> Result<Self, AppError> {
         let mut doc = JsonDoc::<TranslationSettings>::load(path)?;
-        // A file from a newer version with a language this one doesn't know: start over.
+        // Older files get their channels' keys and names (their language); a file from a
+        // newer version with something this one doesn't know: start over.
+        let before = doc.value.clone();
         if doc.value.validate().is_err() {
             doc.value = TranslationSettings::default();
+        }
+        if doc.value != before {
+            doc.save()?;
         }
         let (changes, _) = watch::channel(doc.value.clone());
         Ok(Self { doc: RwLock::new(doc), changes })
@@ -165,17 +271,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_track_per_language_with_valid_buses() {
-        let mut s = TranslationSettings { tracks: vec![] };
-        s.validate().unwrap();
-        assert_eq!(s.tracks, vec![Track::new("es")]);
+    fn older_files_keep_their_spanish_track() {
+        let mut old: TranslationSettings = serde_json::from_str(r#"{"tracks":[{"language":"es","on":true,"bus":9}]}"#).unwrap();
+        old.validate().unwrap();
+        assert_eq!(old.tracks[0], Track { on: true, bus: Some(9), ..Track::new("es") });
+        assert_eq!((old.tracks[0].id.as_str(), old.tracks[0].name.as_str()), ("es", "Español"));
+    }
 
-        let mut bad = TranslationSettings { tracks: vec![Track { bus: Some(17), ..Track::new("es") }] };
-        assert!(bad.validate().is_err());
-        let mut twice = TranslationSettings { tracks: vec![Track::new("es"), Track::new("es")] };
-        assert!(twice.validate().is_err());
-        let mut unknown = TranslationSettings { tracks: vec![Track::new("es"), Track::new("xx")] };
-        assert!(unknown.validate().is_err());
+    #[test]
+    fn channels_get_keys_of_their_own() {
+        let mut s = TranslationSettings {
+            tracks: vec![
+                Track::new("es"),
+                Track { id: String::new(), name: "Español (2)".into(), ..Track::new("es") },
+                Track { id: String::new(), name: "  ".into(), language: "ro".into(), ..Track::new("") },
+                Track { id: String::new(), name: "Sign".into(), language: String::new(), ..Track::new("") },
+                Track { id: "es".into(), name: "Copy".into(), ..Track::new("es") },
+            ],
+        };
+        s.validate().unwrap();
+        let ids: Vec<&str> = s.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["es", "es-2", "ro", "sign", "es-3"]);
+        assert_eq!(s.tracks[2].name, "Română");
+        // Renaming keeps the key phones listen with.
+        s.tracks[1].name = "Spanish for kids".into();
+        s.validate().unwrap();
+        assert_eq!(s.tracks[1].id, "es-2");
+        assert_eq!(s.track("es-2").unwrap().name, "Spanish for kids");
+        assert_eq!(slug("Español (niños)"), "espanol-ninos");
+        // Apps that knew one track per language find the first one.
+        s.tracks.swap(0, 2);
+        assert_eq!(s.track("es").unwrap().name, "Español");
+    }
+
+    #[test]
+    fn bad_channels_are_refused() {
+        let bad_bus = |bus| TranslationSettings { tracks: vec![Track { bus: Some(bus), ..Track::new("es") }] };
+        assert!(bad_bus(17).validate().is_err());
+        assert!(TranslationSettings { tracks: vec![Track::new("xx")] }.validate().is_err());
+        assert!(TranslationSettings { tracks: vec![Track { id: "a/b".into(), ..Track::new("es") }] }.validate().is_err());
+        assert!(TranslationSettings { tracks: (0..17).map(|_| Track::new("es")).collect() }.validate().is_err());
+        let mut none = TranslationSettings { tracks: vec![] };
+        none.validate().unwrap();
+        assert!(none.tracks.is_empty(), "no channels is allowed");
     }
 
     #[test]

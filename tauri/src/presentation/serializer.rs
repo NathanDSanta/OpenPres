@@ -1,5 +1,5 @@
 use super::{
-    parser::{classify, LineKind, SECTION_SEPARATOR, SLIDE_SEPARATOR},
+    parser::{classify, image_line, LineKind, IMAGE_PREFIX, SECTION_SEPARATOR, SLIDE_SEPARATOR},
     Presentation, DEFAULT_ARRANGEMENT,
 };
 use crate::error::AppError;
@@ -38,16 +38,22 @@ pub fn serialize(presentation: &Presentation) -> Result<String, AppError> {
         out.push_str(&format!("---{name}---\n"));
 
         for (i, slide) in group.slides.iter().enumerate() {
-            if slide.text.trim().is_empty() {
+            if slide.is_empty() {
                 return Err(bad(format!("group `{name}` has an empty slide")));
             }
             if i > 0 {
                 out.push_str(SLIDE_SEPARATOR);
                 out.push('\n');
             }
+            if let Some(image) = slide.image {
+                out.push_str(&format!("{IMAGE_PREFIX}{image}\n"));
+            }
             for line in slide.text.lines() {
                 if !matches!(classify(line), LineKind::Text) {
                     return Err(bad(format!("slide text in group `{name}` contains a line that looks like a separator: `{line}`")));
+                }
+                if image_line(line).is_some() {
+                    return Err(bad(format!("slide text in group `{name}` contains a line that looks like a picture: `{line}`")));
                 }
                 out.push_str(line);
                 out.push('\n');
@@ -103,4 +109,50 @@ pub fn serialize(presentation: &Presentation) -> Result<String, AppError> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{parser::parse, Group, Presentation, Slide};
+    use super::serialize;
+    use uuid::Uuid;
+
+    fn deck(slides: Vec<Slide>) -> Presentation {
+        Presentation {
+            id: Uuid::nil(),
+            nameid: "deck".into(),
+            metadata: [("title".to_string(), "Deck".to_string())].into(),
+            groups: vec![Group { name: "Slides".into(), slides }],
+            arrangements: vec![],
+        }
+    }
+
+    #[test]
+    fn picture_slides_survive_the_file() {
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+        let text = serialize(&deck(vec![
+            Slide { text: String::new(), image: Some(a) },
+            Slide { text: "With a caption".into(), image: Some(b) },
+            Slide::text("Only text"),
+        ]))
+        .unwrap();
+        assert!(text.contains(&format!("!image {a}\n------\n!image {b}\nWith a caption\n")));
+        let back = parse(Uuid::nil(), &text).unwrap();
+        let slides = &back.groups[0].slides;
+        assert_eq!(slides.len(), 3);
+        assert_eq!((slides[0].text.as_str(), slides[0].image), ("", Some(a)));
+        assert_eq!((slides[1].text.as_str(), slides[1].image), ("With a caption", Some(b)));
+        assert_eq!((slides[2].text.as_str(), slides[2].image), ("Only text", None));
+    }
+
+    #[test]
+    fn a_slide_needs_text_or_a_picture() {
+        assert!(serialize(&deck(vec![Slide::text("  ")])).is_err());
+        let lyrics = format!("!image {}", Uuid::from_u128(3));
+        assert!(serialize(&deck(vec![Slide::text(lyrics)])).is_err(), "text that reads as a picture");
+        // A line that only looks like one stays text.
+        let back = parse(Uuid::nil(), "title: x\n###\n---A---\n!image not-an-id\n").unwrap();
+        assert_eq!(back.groups[0].slides[0].text, "!image not-an-id");
+    }
 }

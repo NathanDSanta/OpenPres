@@ -6,6 +6,13 @@ use uuid::Uuid;
 
 pub(crate) const SECTION_SEPARATOR: &str = "###";
 pub(crate) const SLIDE_SEPARATOR: &str = "------";
+/// A slide's picture: `!image <media id>` on a line of its own.
+pub(crate) const IMAGE_PREFIX: &str = "!image ";
+
+/// The media id of an `!image <id>` line.
+pub(crate) fn image_line(line: &str) -> Option<Uuid> {
+    line.trim().strip_prefix(IMAGE_PREFIX).and_then(|id| Uuid::parse_str(id.trim()).ok())
+}
 
 pub(crate) enum LineKind<'a> {
     SectionSeparator,
@@ -46,13 +53,15 @@ fn join_trimmed(lines: &[&str]) -> String {
 }
 
 fn flush_slide(current: &mut Option<Group>, buffer: &mut Vec<&str>) {
-    let text = join_trimmed(buffer);
+    let image = buffer.iter().find_map(|l| image_line(l));
+    let lines: Vec<&str> = buffer.iter().copied().filter(|l| image_line(l).is_none()).collect();
+    let text = join_trimmed(&lines);
     buffer.clear();
-    if text.is_empty() {
+    if text.is_empty() && image.is_none() {
         return;
     }
     if let Some(group) = current.as_mut() {
-        group.slides.push(Slide { text });
+        group.slides.push(Slide { text, image });
     }
 }
 
@@ -91,6 +100,7 @@ fn normalize_title(input: &str) -> String {
 ///   ---group name---  (starts a group; empty names are rejected)
 ///   text lines
 ///   ------            (slide separator inside a group)
+///   !image <media id> (a line of a slide: the picture it shows)
 ///
 /// Errors (AppError::Parse with line number): missing `###`, empty group name,
 /// text before the first group header, malformed metadata line.

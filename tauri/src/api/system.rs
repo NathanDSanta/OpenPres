@@ -525,9 +525,14 @@ async fn get_templates(State(s): State<SharedState>) -> Json<TemplatesFile> {
 
 async fn put_templates(
     State(s): State<SharedState>,
-    Json(body): Json<TemplatesFile>,
+    Json(mut body): Json<TemplatesFile>,
 ) -> Result<Json<TemplatesFile>, AppError> {
     templates::validate(&body)?;
+    // A choice pointing at a deleted template is forgotten (older managers send none: kept).
+    if body.auto.is_none() {
+        body.auto = s.templates.read().await.value.auto.clone();
+    }
+    body.tidy();
     s.templates.write().await.replace(body.clone())?;
     Ok(Json(body))
 }

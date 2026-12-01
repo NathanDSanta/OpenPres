@@ -18,7 +18,7 @@ to the screens, and everyone else manages it from their own computer or tablet: 
 lyrics, the one on the stream, the one on sound. Each sees what their job needs. Everything
 runs on your own network: no account and no subscription.
 
-It runs on Windows, macOS and Linux.
+It runs on Windows and Linux.
 
 ## What it does
 
@@ -94,20 +94,14 @@ for each computer, named `OpenPres-<version>-<system>-<processor>`:
 |---|---|
 | Windows 10/11 | `…-Windows-x64-Setup.exe` (installer) or `…-Windows-x64.msi` (for IT deployment) |
 | Windows on ARM | `…-Windows-ARM64-Setup.exe` or `…-Windows-ARM64.msi` |
-| Mac with Apple Silicon (M1 and newer) | `…-macOS-Apple-Silicon.dmg` |
-| Mac with an Intel processor | `…-macOS-Intel.dmg` |
 | Linux, 64-bit PC | `…-Linux-x64.AppImage` (any distribution), `.deb` (Debian, Ubuntu, Mint) or `.rpm` (Fedora, openSUSE) |
 | Linux on ARM (e.g. Raspberry Pi 5) | `…-Linux-ARM64.AppImage`, `.deb` or `.rpm` |
 
 Every release also has `SHA256SUMS.txt` with the checksum of each file. The Manager, the
 plugin and the apps are in their repositories' releases.
 
-The installers aren't code-signed yet:
-
-- **Windows** may show a SmartScreen warning: **More info → Run anyway**.
-- **macOS** won't open the app the first time. Control-click it in Applications and choose
-  **Open**. If macOS says the app is damaged, run
-  `xattr -dr com.apple.quarantine /Applications/OpenPres.app` in Terminal.
+The installers aren't code-signed yet: Windows may show a SmartScreen warning (**More info →
+Run anyway**).
 
 ## Documentation
 

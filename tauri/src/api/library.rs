@@ -302,7 +302,7 @@ async fn get_slides(
     let items: Vec<Value> = slides
         .iter()
         .enumerate()
-        .map(|(i, sl)| json!({ "index": i, "group": sl.group, "text": sl.text }))
+        .map(|(i, sl)| json!({ "index": i, "group": sl.group, "text": sl.text, "image": sl.image }))
         .collect();
     Ok(Json(json!({
         "arrangement": arrangement.name,
