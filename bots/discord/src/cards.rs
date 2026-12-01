@@ -167,6 +167,8 @@ mod tests {
             merged: false,
             merged_at: None,
             labels: vec![],
+            summary: None,
+            images: vec![],
         };
         let checks = |status: &str, conclusion: Option<&str>| Checks {
             status: status.into(),

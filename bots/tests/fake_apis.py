@@ -219,6 +219,10 @@ def make_handler(fake):
                         "text": params.get("text", ""), "markup": params.get("reply_markup"),
                         "thread": params.get("message_thread_id"), "html": params.get("parse_mode") == "HTML"}
                 return ok({"message_id": message_id, "date": int(time.time()), "chat": {"id": params["chat_id"]}, "text": params.get("text")})
+            if name in ("sendPhoto", "sendDocument"):
+                with fake.lock:
+                    fake.next_message += 1
+                    return ok({"message_id": fake.next_message, "date": int(time.time())})
             if name == "sendMediaGroup":
                 media = json.loads(params.get("media", "[]"))
                 ids = []

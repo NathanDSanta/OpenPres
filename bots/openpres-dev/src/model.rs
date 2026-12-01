@@ -24,6 +24,12 @@ pub struct PrInfo {
     pub merged_at: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// The first paragraph of its description (normally its "Why").
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// The pictures its description shows (their addresses), in order.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 impl PrInfo {

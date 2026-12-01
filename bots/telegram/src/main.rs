@@ -4,6 +4,7 @@
 mod api;
 mod bot;
 mod format;
+mod pictures;
 mod state;
 
 use anyhow::{anyhow, bail, Result};
@@ -61,6 +62,9 @@ struct Config {
     /// How often to look for new pull requests, in seconds.
     #[serde(default = "default_poll")]
     poll_seconds: u64,
+    /// Where a pull request's pictures may also come from, besides GitHub (host names).
+    #[serde(default)]
+    image_hosts: Vec<String>,
 }
 
 fn default_backend() -> String {
@@ -109,7 +113,9 @@ async fn run() -> Result<()> {
     backend.check().await.map_err(|e| anyhow!(e))?;
 
     let state = State::load(&s.state_path, s.config.group);
-    let bot = Arc::new(Bot::new(tg.clone(), backend, s.config.allowed_users.clone(), s.config.group, state, s.state_path.clone(), username));
+    let mut bot = Bot::new(tg.clone(), backend, s.config.allowed_users.clone(), s.config.group, state, s.state_path.clone(), username);
+    bot.image_hosts = s.config.image_hosts.clone();
+    let bot = Arc::new(bot);
     bot.register_commands().await;
     bot.set_up_topics().await;
     tokio::spawn(bot.clone().watch(Duration::from_secs(s.config.poll_seconds.max(5))));
@@ -225,7 +231,10 @@ fn init() -> Result<()> {
          # The backend program (on PATH, or a full path).\n\
          # openpres_dev = \"openpres-dev\"\n\n\
          # How often to look for new pull requests, in seconds.\n\
-         # poll_seconds = 60\n",
+         # poll_seconds = 60\n\n\
+         # Announcements show the pictures in a pull request's description, from GitHub only.\n\
+         # Other hosts they may come from:\n\
+         # image_hosts = []\n",
         user.clone().unwrap_or_default(),
         match &group {
             Some(group) => format!("group = {group}"),

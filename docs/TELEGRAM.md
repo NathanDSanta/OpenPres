@@ -41,6 +41,10 @@ with the bot), add **M**, **V**, **SD** or **T**; nothing means the server.
 | `/settopic M` | Makes the topic it's sent in the Manager's. |
 | `/help` | The commands. Typing `/` shows them as a menu. |
 
+- **Each new pull request comes with its pictures.** The screenshots in its description (from
+  GitHub only) come first, as an album, then the message with the first paragraph of its
+  description and the Merge button. A picture that can't be downloaded is left out (and
+  logged); the message says how many more are in the pull request.
 - **Merged pull requests say so.** Once a pull request is merged (with its button, `/merge`,
   `merge all`, `/hotfix`, or on GitHub), every message with its button changes to
   "✅ Merged into develop · 1 Dec, 17:44" and loses the button, so nothing merged can be

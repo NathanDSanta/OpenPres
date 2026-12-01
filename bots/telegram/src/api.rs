@@ -1,8 +1,10 @@
 //! The Telegram Bot API, called directly (no framework): one helper for any method, and one
 //! for sending a message the way the bot always does.
 
+use crate::pictures::Picture;
 use anyhow::{anyhow, bail, Result};
 use openpres_botkit::{chunk_lines, log, strip_html};
+use reqwest::multipart::{Form, Part};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -38,6 +40,12 @@ impl Tg {
     /// every error (and so out of the logs).
     pub async fn call(&self, method: &str, body: Value) -> Result<Value> {
         let response = self.http.post(self.url(method)).json(&body).send().await.map_err(|e| anyhow!("telegram {method}: {}", e.without_url()))?;
+        Self::answer(method, response).await
+    }
+
+    /// The same with a multipart form (for uploading pictures).
+    pub async fn call_form(&self, method: &str, form: reqwest::multipart::Form) -> Result<Value> {
+        let response = self.http.post(self.url(method)).multipart(form).send().await.map_err(|e| anyhow!("telegram {method}: {}", e.without_url()))?;
         Self::answer(method, response).await
     }
 
@@ -124,6 +132,48 @@ impl Tg {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// Sends pictures with a caption (HTML) on the first: one as a photo, several as an album.
+    /// If Telegram won't take them as photos (a very tall screenshot, say), they go as files.
+    pub async fn send_pictures(&self, place: Place, pictures: &[Picture], caption: &str) -> Result<()> {
+        if pictures.is_empty() {
+            return Ok(());
+        }
+        if let Err(e) = self.pictures_as(place, pictures, caption, "photo").await {
+            log(&format!("{e:#}; sending the pictures as files"));
+            self.pictures_as(place, pictures, caption, "document").await?;
+        }
+        Ok(())
+    }
+
+    async fn pictures_as(&self, place: Place, pictures: &[Picture], caption: &str, kind: &str) -> Result<()> {
+        let mut form = Form::new().text("chat_id", place.chat.to_string());
+        if let Some(thread) = place.thread {
+            form = form.text("message_thread_id", thread.to_string());
+        }
+        let part = |p: &Picture| Part::bytes(p.bytes.clone()).file_name(p.name.clone()).mime_str(p.mime);
+        if let [picture] = pictures {
+            form = form.text("caption", caption.to_string()).text("parse_mode", "HTML").part(kind.to_string(), part(picture)?);
+            self.call_form(if kind == "photo" { "sendPhoto" } else { "sendDocument" }, form).await?;
+            return Ok(());
+        }
+        let media: Vec<Value> = (0..pictures.len())
+            .map(|i| {
+                let mut item = json!({ "type": kind, "media": format!("attach://picture{i}") });
+                if i == 0 {
+                    item["caption"] = json!(caption);
+                    item["parse_mode"] = json!("HTML");
+                }
+                item
+            })
+            .collect();
+        form = form.text("media", serde_json::to_string(&media)?);
+        for (i, picture) in pictures.iter().enumerate() {
+            form = form.part(format!("picture{i}"), part(picture)?);
+        }
+        self.call_form("sendMediaGroup", form).await?;
+        Ok(())
     }
 
     /// Takes the buttons off a message.

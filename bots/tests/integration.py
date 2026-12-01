@@ -100,6 +100,12 @@ def main():
     fake.add_pr("OpenPres-V", 2, "feat: a draft", draft=True)
     fake.add_pr("OpenPres-V", 3, "feat: three")
     fake.add_pr("OpenPres", 100, "feat: merged on GitHub")
+    fake.images.update({"a.png": fake_apis.png(), "b.png": fake_apis.png(rgb=(200, 80, 80)), "page.html": b"<html>"})
+    fake.add_pr("OpenPres-M", 7, "feat: with pictures", body=(
+        "<!-- template -->\n## Why\n\nPictures <b>and</b> words, in **one** place.\n\n## Screenshots\n\n"
+        f"![a]({base}/img/a.png)\n![b]({base}/img/b.png)\n![elsewhere](https://example.com/c.png)\n"))
+    fake.add_pr("OpenPres-SD", 8, "feat: one picture", body=f"## Why\n\nJust one.\n\n![a]({base}/img/a.png)")
+    fake.add_pr("OpenPres-SD", 9, "feat: a broken picture", body=f"Broken: ![x]({base}/img/missing.png) ![y]({base}/img/page.html)")
     manager = fake.repo("OpenPres-M")
     manager.update(ahead=2, tags=["v0.10.0", "v0.10.0.1-beta", "v0.9.0"],
                    runs=[{"name": "Checks", "status": "completed", "conclusion": "success", "html_url": "https://x/runs/1"}])
@@ -107,7 +113,7 @@ def main():
         {"tag_name": "v0.10.0", "prerelease": False, "draft": False, "html_url": "https://x/r/1", "published_at": "2026-12-01T16:12:00Z"}])
 
     home = pathlib.Path(tempfile.mkdtemp(prefix="openpres-bots-"))
-    setup_home(home, f"allowed_users = [{ME}]\ngroup = {GROUP}\npoll_seconds = 5\n")
+    setup_home(home, f"allowed_users = [{ME}]\ngroup = {GROUP}\npoll_seconds = 5\nimage_hosts = [\"127.0.0.1\"]\n")
     env = clean_env(home, base)
     log_path = home / "telegram.log"
     log = open(log_path, "w")
@@ -149,6 +155,24 @@ def run_bot_checks(fake, bot, home, log_path):
     def done(key, start):
         m = fake.messages.get(key) or {}
         return m.get("text", "").startswith(start) and not (m.get("markup") or {}).get("inline_keyboard")
+
+    # ---- Pictures and descriptions ----
+    album = wait(lambda: fake.find("sendMediaGroup", lambda p: p.get("message_thread_id") == "58"))
+    media = json.loads(album[0]["media"]) if album else []
+    check("a pull request's pictures come as an album in its topic", len(media) == 2 and all(album[0].get(f"picture{i}", {}).get("size") for i in range(2)), album)
+    check("… with a caption on the first", media and media[0].get("caption") == "📷 <b>M#7</b> feat: with pictures" and media[0].get("parse_mode") == "HTML", media)
+    m7 = wait(lambda: sent(fake, 58, "<b>M#7</b>"))
+    text = m7[0]["text"] if m7 else ""
+    check("… then the announcement, with the description's first paragraph", "\n\nPictures &lt;b&gt;and&lt;/b&gt; words, in one place.\n\n" in text, text)
+    check("… and a note about the picture from elsewhere", "📷 1 more picture in the pull request" in text, text)
+    with fake.lock:
+        order = [m for (m, p) in fake.calls if p.get("chat_id") in (GROUP, str(GROUP)) and "M#7" in (p.get("text", "") + p.get("media", ""))]
+    check("… in that order", order[:2] == ["sendMediaGroup", "sendMessage"], order)
+    check("a picture from elsewhere isn't downloaded", not any("example.com" in str(c) for c in fake.calls))
+    photo = wait(lambda: fake.find("sendPhoto", lambda p: p.get("message_thread_id") == "60"))
+    check("a single picture comes as a photo", photo and photo[0].get("photo", {}).get("size") and photo[0].get("caption", "").startswith("📷 <b>SD#8</b>"), photo)
+    check("a broken picture doesn't stop the announcement", wait(lambda: sent(fake, 60, "<b>SD#9</b>")))
+    check("… it's left out and logged", "isn't a picture; left out" in log_path.read_text() and "missing.png" in log_path.read_text(), log_path.read_text()[-1500:])
 
     # ---- Merged or closed somewhere else ----
     announced_100 = wait(lambda: message_with_button(fake, "merge:100"))

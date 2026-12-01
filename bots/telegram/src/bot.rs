@@ -3,6 +3,7 @@
 
 use crate::api::{Place, Tg};
 use crate::format;
+use crate::pictures;
 use crate::state::{Posted, State};
 use openpres_botkit::*;
 use serde_json::{json, Value};
@@ -70,6 +71,8 @@ pub struct Bot {
     locks: std::sync::Mutex<HashMap<i64, Arc<Mutex<()>>>>,
     /// The last problem reading the pull requests (logged once, not every minute).
     last_problem: Mutex<String>,
+    /// Where a pull request's pictures may also come from, besides GitHub.
+    pub image_hosts: Vec<String>,
 }
 
 impl Bot {
@@ -84,6 +87,7 @@ impl Bot {
             me,
             locks: Default::default(),
             last_problem: Default::default(),
+            image_hosts: Vec::new(),
         }
     }
 
@@ -522,7 +526,8 @@ impl Bot {
     }
 
     /// Announces each open pull request that hasn't been yet (no "telegram-announced" label),
-    /// in its repository's topic, with a Merge button.
+    /// in its repository's topic: the pictures in its description, then a message with the
+    /// first paragraph of its description and a Merge button.
     async fn announce_new(&self) {
         let list = match self.backend.call::<PrList>(&Request::Prs(None)).await {
             Ok(list) => list,
@@ -547,9 +552,14 @@ impl Bot {
             if pr.draft || pr.labels.iter().any(|label| label == ANNOUNCED) || self.state.lock().await.announced.contains(&pr.key()) {
                 continue;
             }
+            let pictures = pictures::download(&pr.images, &self.image_hosts).await;
+            let text = format::announcement(pr, pr.images.len() - pictures.len());
             let mut sent = false;
             for place in self.home(Some(pr.repo)).await {
-                sent |= self.send_pr(place, &format::announcement(pr), pr).await.is_some();
+                if let Err(e) = self.tg.send_pictures(place, &pictures, &format::pictures_caption(pr)).await {
+                    log(&format!("couldn't send {}'s pictures: {e:#}", pr.label()));
+                }
+                sent |= self.send_pr(place, &text, pr).await.is_some();
             }
             if !sent {
                 continue;

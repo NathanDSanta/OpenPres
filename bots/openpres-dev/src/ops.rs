@@ -30,7 +30,129 @@ pub fn pr_info(repo: RepoId, v: &Value) -> PrInfo {
             .as_array()
             .map(|labels| labels.iter().filter_map(|l| l["name"].as_str().map(str::to_string)).collect())
             .unwrap_or_default(),
+        summary: v["body"].as_str().and_then(summary_of),
+        images: v["body"].as_str().map(images_of).unwrap_or_default(),
     }
+}
+
+/// The first paragraph of a pull request's description, as plain text (at most 400
+/// characters): headings, pictures, tables and code are skipped.
+pub fn summary_of(body: &str) -> Option<String> {
+    let body = without_comments(&body.replace("\r\n", "\n"));
+    let mut in_code = false;
+    for paragraph in body.split("\n\n") {
+        let p = paragraph.trim();
+        if p.starts_with("```") {
+            // A code block (it may go on over blank lines): skip it.
+            in_code = !in_code && p.matches("```").count() < 2;
+            continue;
+        }
+        if in_code {
+            in_code = !p.contains("```");
+            continue;
+        }
+        if p.is_empty() || p.starts_with('#') || p.starts_with("![") || p.starts_with("<img") || p.starts_with('|') || p.starts_with("---") {
+            continue;
+        }
+        let text = plain(p);
+        if text.is_empty() {
+            continue;
+        }
+        return Some(if text.chars().count() > 400 { text.chars().take(399).collect::<String>().trim_end().to_string() + "…" } else { text });
+    }
+    None
+}
+
+fn without_comments(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        rest = match rest[start..].find("-->") {
+            Some(end) => &rest[start + end + 3..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Markdown → plain text, on one line: links keep their text, pictures go, emphasis and code
+/// marks go.
+fn plain(markdown: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = markdown.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let rest: String = chars[i..].iter().collect();
+        if c == '!' && rest.starts_with("![") {
+            // A picture: skip it whole.
+            if let Some(end) = rest.find(')') {
+                i += rest[..=end].chars().count();
+                continue;
+            }
+        }
+        if c == '[' {
+            if let (Some(close), Some(open)) = (rest.find("]("), rest.find(')')) {
+                if close < open {
+                    out.push_str(&rest[1..close]);
+                    i += rest[..=open].chars().count();
+                    continue;
+                }
+            }
+        }
+        if matches!(c, '*' | '`') || (c == '_' && rest.starts_with("__")) {
+            i += 1;
+            continue;
+        }
+        out.push(if c == '\n' { ' ' } else { c });
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The pictures a description shows: `![…](address)` and `<img src="address">`, absolute
+/// addresses only, each once, in order.
+pub fn images_of(body: &str) -> Vec<String> {
+    let mut found: Vec<(usize, String)> = Vec::new();
+    let mut from = 0;
+    while let Some(at) = body[from..].find("![") {
+        let start = from + at;
+        let rest = &body[start..];
+        if let (Some(open), Some(close)) = (rest.find("]("), rest.find(')')) {
+            if open < close {
+                let target = rest[open + 2..close].split_whitespace().next().unwrap_or("");
+                found.push((start, target.to_string()));
+            }
+        }
+        from = start + 2;
+    }
+    let lower = body.to_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("<img") {
+        let start = from + at;
+        let tag_end = lower[start..].find('>').map(|e| start + e).unwrap_or(lower.len());
+        if let Some(src) = lower[start..tag_end].find("src=") {
+            let value_start = start + src + 4;
+            let quote = body[value_start..].chars().next().unwrap_or(' ');
+            let value: String = if quote == '"' || quote == '\'' {
+                body[value_start + 1..].chars().take_while(|c| *c != quote).collect()
+            } else {
+                body[value_start..].chars().take_while(|c| !c.is_whitespace() && *c != '>').collect()
+            };
+            found.push((start, value));
+        }
+        from = start + 4;
+    }
+    found.sort_by_key(|(at, _)| *at);
+    let mut images: Vec<String> = Vec::new();
+    for (_, url) in found {
+        if (url.starts_with("https://") || url.starts_with("http://")) && !images.contains(&url) {
+            images.push(url);
+        }
+    }
+    images
 }
 
 /// " in OpenPres-M" (nothing for the server).
@@ -416,6 +538,27 @@ mod tests {
         assert!(pr.merged);
         assert_eq!(pr.label(), "M#4");
         assert_eq!(pr.labels, vec!["telegram-announced".to_string()]);
+    }
+
+    #[test]
+    fn a_description_s_first_paragraph() {
+        let body = "<!-- a template note -->\n## Why\n\nThe import named it **\"Sung order\"**; now it's `main`, as [you chose](https://x).\nSecond line.\n\n## What changed\n\n- a";
+        assert_eq!(summary_of(body).as_deref(), Some("The import named it \"Sung order\"; now it's main, as you chose. Second line."));
+        assert_eq!(summary_of("## Why\n\n![shot](https://x/a.png)\n\n```\ncode\n```\n\nText after."), Some("Text after.".into()));
+        assert_eq!(summary_of("```\na\n\nb\n```\n\nReal."), Some("Real.".into()));
+        assert_eq!(summary_of("## Only a heading"), None);
+        assert_eq!(summary_of(&"word ".repeat(200)).unwrap().chars().count(), 400);
+    }
+
+    #[test]
+    fn a_description_s_pictures() {
+        let body = "Before ![a](https://raw.githubusercontent.com/x/y/s/a.png) and <img width=\"300\" src=\"https://github.com/user-attachments/assets/b\">\n\
+                    ![again](https://raw.githubusercontent.com/x/y/s/a.png \"title\") ![relative](docs/c.png) ![c](http://127.0.0.1:1/img/c.png)";
+        assert_eq!(
+            images_of(body),
+            ["https://raw.githubusercontent.com/x/y/s/a.png", "https://github.com/user-attachments/assets/b", "http://127.0.0.1:1/img/c.png"]
+        );
+        assert!(images_of("no pictures").is_empty());
     }
 
     #[test]

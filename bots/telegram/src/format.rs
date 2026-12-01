@@ -17,6 +17,11 @@ fn cut(text: &str, max: usize) -> String {
 
 /// A pull request: its number and title, where it goes, and its link.
 pub fn describe(pr: &PrInfo) -> String {
+    format!("{}\n{}", heading(pr), html(&pr.url))
+}
+
+/// Its number and title, and where it goes.
+fn heading(pr: &PrInfo) -> String {
     let route = if pr.is_release() {
         "develop → main (merging it publishes a stable release)".to_string()
     } else {
@@ -27,12 +32,28 @@ pub fn describe(pr: &PrInfo) -> String {
         other => format!(" ({})", other.name()),
     };
     let draft = if pr.draft { " · draft" } else { "" };
-    format!("<b>{}</b> {}\n{}{repo}{draft}\n{}", html(&pr.label()), html(&pr.title), html(&route), html(&pr.url))
+    format!("<b>{}</b> {}\n{}{repo}{draft}", html(&pr.label()), html(&pr.title), html(&route))
 }
 
-/// The message for a new pull request.
-pub fn announcement(pr: &PrInfo) -> String {
-    format!("🆕 New pull request\n{}", describe(pr))
+/// The message for a new pull request, with the first paragraph of its description.
+/// `more_pictures`: pictures in its description that aren't shown above it.
+pub fn announcement(pr: &PrInfo, more_pictures: usize) -> String {
+    let mut lines = vec!["🆕 New pull request".to_string(), heading(pr)];
+    if let Some(summary) = &pr.summary {
+        lines.push(String::new());
+        lines.push(html(summary));
+        lines.push(String::new());
+    }
+    if more_pictures > 0 {
+        lines.push(format!("📷 {more_pictures} more picture{} in the pull request", if more_pictures == 1 { "" } else { "s" }));
+    }
+    lines.push(html(&pr.url));
+    lines.join("\n")
+}
+
+/// The caption of a pull request's pictures.
+pub fn pictures_caption(pr: &PrInfo) -> String {
+    format!("📷 <b>{}</b> {}", html(&pr.label()), html(&cut(&pr.title, 200)))
 }
 
 /// "2026-12-01T16:44:00Z" → "1 Dec, 17:44" (this computer's time zone).
@@ -199,6 +220,8 @@ mod tests {
             merged: true,
             merged_at: Some("2026-12-01T16:44:00Z".into()),
             labels: vec![],
+            summary: None,
+            images: vec![],
         };
         let done = finished("🆕 New pull request\n<b>M#4</b> t", &pr);
         assert!(done.starts_with("✅ <b>Merged</b> into develop · 1 Dec, "), "{done}");
@@ -223,8 +246,13 @@ mod tests {
             merged: false,
             merged_at: None,
             labels: vec![],
+            summary: Some("Why <it> matters".into()),
+            images: vec![],
         };
         let text = describe(&pr);
         assert!(text.starts_with("<b>M#4</b> a &lt;b&gt; &amp; c\nfeature/x → develop (OpenPres-M)\n"), "{text}");
+        let announced = announcement(&pr, 2);
+        assert!(announced.contains("(OpenPres-M)\n\nWhy &lt;it&gt; matters\n\n📷 2 more pictures in the pull request\nhttps://"), "{announced}");
+        assert!(finished(&announced, &PrInfo { merged: true, ..pr.clone() }).contains("Why &lt;it&gt; matters"));
     }
 }
