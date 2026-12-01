@@ -69,7 +69,7 @@ fn slides_of(p: &Presentation, arrangement: Option<&str>) -> Result<(Option<Stri
 }
 
 fn slide_json(index: usize, slide: &FlatSlide) -> Value {
-    json!({ "index": index, "group": slide.group, "text": slide.text })
+    json!({ "index": index, "group": slide.group, "text": slide.text, "image": slide.image })
 }
 
 /// The live slide with its neighbours. The current slide comes from the snapshot taken
