@@ -41,6 +41,12 @@ with the bot), add **M**, **V**, **SD** or **T**; nothing means the server.
 | `/settopic M` | Makes the topic it's sent in the Manager's. |
 | `/help` | The commands. Typing `/` shows them as a menu. |
 
+- **Merged pull requests say so.** Once a pull request is merged (with its button, `/merge`,
+  `merge all`, `/hotfix`, or on GitHub), every message with its button changes to
+  "✅ Merged into develop · 1 Dec, 17:44" and loses the button, so nothing merged can be
+  tapped again. One closed without merging says "✖️ Closed without merging". The bot looks
+  at GitHub every minute (`poll_seconds`). Tapping the button of an older message, from
+  before the bot remembered it, updates that message too.
 - **Only the allowed users** (`allowed_users`, numeric ids) can use it. Anyone else who sends
   a command or taps a button is told no, with their own user id, and it's logged.
 - **Betas need nothing from you:** they're published from `develop` by themselves

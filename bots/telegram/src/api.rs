@@ -103,6 +103,29 @@ impl Tg {
         Ok(message["message_id"].as_i64().unwrap_or(0))
     }
 
+    /// Replaces a message's text (and buttons: none if `markup` is None).
+    pub async fn edit(&self, chat: i64, message: i64, text: &str, markup: Option<&Value>) -> Result<()> {
+        let body = json!({
+            "chat_id": chat,
+            "message_id": message,
+            "text": text,
+            "parse_mode": "HTML",
+            "link_preview_options": { "is_disabled": true },
+            "reply_markup": markup.cloned().unwrap_or_else(|| json!({ "inline_keyboard": [] })),
+        });
+        match self.call("editMessageText", body.clone()).await {
+            Ok(_) => Ok(()),
+            Err(e) if e.to_string().contains("message is not modified") => Ok(()),
+            Err(e) if e.to_string().contains("can't parse entities") => {
+                let mut body = body;
+                body["text"] = json!(strip_html(text));
+                body.as_object_mut().expect("an object").remove("parse_mode");
+                self.call("editMessageText", body).await.map(|_| ())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Takes the buttons off a message.
     pub async fn remove_buttons(&self, chat: i64, message: i64) -> Result<()> {
         let body = json!({ "chat_id": chat, "message_id": message, "reply_markup": { "inline_keyboard": [] } });

@@ -98,6 +98,8 @@ def main():
     fake.add_pr("OpenPres-M", 4, "feat: four", labels=["telegram-announced"])
     fake.add_pr("OpenPres-M", 5, "feat: five")
     fake.add_pr("OpenPres-V", 2, "feat: a draft", draft=True)
+    fake.add_pr("OpenPres-V", 3, "feat: three")
+    fake.add_pr("OpenPres", 100, "feat: merged on GitHub")
     manager = fake.repo("OpenPres-M")
     manager.update(ahead=2, tags=["v0.10.0", "v0.10.0.1-beta", "v0.9.0"],
                    runs=[{"name": "Checks", "status": "completed", "conclusion": "success", "html_url": "https://x/runs/1"}])
@@ -144,6 +146,23 @@ def run_bot_checks(fake, bot, home, log_path):
     check("doesn't announce labelled pull requests or drafts", not sent(fake, "any", "M#4") and not sent(fake, "any", "V#2"))
     check("an unreachable repository is logged once", wait(lambda: log_path.read_text().count("OpenPres-T") == 1), log_path.read_text())
 
+    def done(key, start):
+        m = fake.messages.get(key) or {}
+        return m.get("text", "").startswith(start) and not (m.get("markup") or {}).get("inline_keyboard")
+
+    # ---- Merged or closed somewhere else ----
+    announced_100 = wait(lambda: message_with_button(fake, "merge:100"))
+    fake.merge_on_github("OpenPres", 100)
+    check("a pull request merged on GitHub: its message says so", wait(lambda: done((GROUP, announced_100[1]), "✅ <b>Merged</b> into develop"), 15),
+          fake.messages.get((GROUP, announced_100[1])))
+    announced_v3 = wait(lambda: message_with_button(fake, "merge:OpenPres-V:3"))
+    fake.message_update("/prs", thread=59)
+    listed_v3 = wait(lambda: [k for k, m in fake.messages.items() if m.get("thread") == 59 and m["text"].startswith("<b>V#3</b>")])
+    fake.close_on_github("OpenPres-V", 3)
+    check("closed without merging: the announcement says so", wait(lambda: done((GROUP, announced_v3[1]), "✖️ <b>Closed</b> without merging"), 15),
+          fake.messages.get((GROUP, announced_v3[1])))
+    check("… and so does the /prs list", listed_v3 and wait(lambda: done(listed_v3[0], "✖️ <b>Closed</b> without merging")),
+          listed_v3 and fake.messages.get(listed_v3[0]))
     # ---- Strangers ----
     fake.message_update("/prs", user=STRANGER)
     check("a stranger's command is refused with their id", wait(lambda: sent(fake, None, "Your Telegram user id is 99")))
@@ -162,16 +181,30 @@ def run_bot_checks(fake, bot, home, log_path):
     check("/merge 4 in the Manager's topic merges M#4", wait(lambda: sent(fake, 58, "✅ Merged M#4 into develop: feat: four")))
     fake.button_update("merge:97", chat_button[1], thread=57)
     check("the Merge button merges #97", wait(lambda: sent(fake, 57, "✅ Merged #97 into develop")))
-    check("the tapped message loses its button", wait(lambda: not (fake.messages[(GROUP, chat_button[1])]["markup"] or {}).get("inline_keyboard")))
+    check("the announcement now says it's merged, without the button", wait(lambda: done((GROUP, chat_button[1]), "✅ <b>Merged</b> into develop · ")),
+          fake.messages.get((GROUP, chat_button[1])))
+    check("… and keeps the rest of the message", "<b>#97</b> chore: the test cameras" in fake.messages[(GROUP, chat_button[1])]["text"]
+          and "New pull request" not in fake.messages[(GROUP, chat_button[1])]["text"])
     fake.message_update("merge all", thread=58)
+    m5 = message_with_button(fake, "merge:OpenPres-M:5")
     check("\"merge all\" in a topic merges that repository's", wait(lambda: sent(fake, 58, "✅ Merged M#5")))
+    check("… and M#5's announcement says it's merged", wait(lambda: done((GROUP, m5[1]), "✅ <b>Merged</b> into develop")), fake.messages.get((GROUP, m5[1])))
     check("… and leaves the other repositories alone", fake.repo("OpenPres")["prs"][98]["state"] == "open")
     fake.message_update("/mergeall")
     check("/mergeall in General says it's working first", wait(lambda: sent(fake, None, "⏳ Merging every open pull request")))
-    done = wait(lambda: sent(fake, None, "Left alone"))
-    check("/mergeall in General merges the rest, not into main", done and "#99" in done[0]["text"] and fake.repo("OpenPres")["prs"][98]["merged"], done)
+    left = wait(lambda: sent(fake, None, "Left alone"))
+    check("/mergeall in General merges the rest, not into main", left and "#99" in left[0]["text"] and fake.repo("OpenPres")["prs"][98]["merged"], left)
     fake.message_update("merge all", date=time.time() - 3600)
     check("an old \"merge all\" is left", wait(lambda: sent(fake, None, "is from 60 minutes ago, so I left it")))
+
+    # ---- Buttons on older messages ----
+    with fake.lock:  # a message from before (the old bot's), which this bot doesn't remember
+        fake.messages[(GROUP, 7777)] = {"text": "🆕 New pull request\nM#4 …", "markup": {"inline_keyboard": [[{"text": "✅ Merge M#4", "callback_data": "merge:OpenPres-M:4"}]]}, "thread": 58, "html": True}
+    fake.button_update("merge:OpenPres-M:4", 7777, thread=58)
+    check("an older message's button, for a merged pull request: says so", wait(lambda: sent(fake, 58, "ℹ️ M#4 was already merged.")))
+    check("… and that message is updated too", wait(lambda: done((GROUP, 7777), "✅ <b>Merged</b> into develop")), fake.messages.get((GROUP, 7777)))
+    check("forgets the messages of finished pull requests", wait(lambda: not {"server#97", "M#5", "server#100", "V#3"} &
+          set(json.loads((home / ".local/share/openpres-telegram/state.json").read_text()).get("posted", {}))))
 
     # ---- Releases and hotfixes ----
     fake.message_update("/release")

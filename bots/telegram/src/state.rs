@@ -18,7 +18,23 @@ pub struct State {
     /// Pull requests announced ("M#4"), while they're open.
     #[serde(default)]
     pub announced: BTreeSet<String>,
+    /// The messages with a pull request's Merge button ("M#4" → its messages), so they can
+    /// say it's merged (and lose the button) once it is.
+    #[serde(default)]
+    pub posted: BTreeMap<String, Vec<Posted>>,
 }
+
+/// A message with a Merge button.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Posted {
+    pub chat: i64,
+    pub message: i64,
+    /// Its text (HTML), as sent.
+    pub text: String,
+}
+
+/// At most this many messages are remembered per pull request (lists add one each time).
+const POSTED_PER_PR: usize = 20;
 
 impl State {
     /// Reads the saved state. The first time, it takes the topics of the old JavaScript bot
@@ -66,6 +82,20 @@ impl State {
         }
     }
 
+    /// Remembers a message with a pull request's Merge button.
+    pub fn remember(&mut self, key: &str, posted: Posted) {
+        let list = self.posted.entry(key.to_string()).or_default();
+        list.push(posted);
+        if list.len() > POSTED_PER_PR {
+            list.remove(0);
+        }
+    }
+
+    /// The messages with this pull request's button (and forgets them).
+    pub fn take(&mut self, key: &str) -> Vec<Posted> {
+        self.posted.remove(key).unwrap_or_default()
+    }
+
     pub fn topic(&self, repo: RepoId) -> Option<i64> {
         self.topics.get(repo.key()).copied()
     }
@@ -92,5 +122,17 @@ mod tests {
         assert_eq!(same.repo_of_topic(58), Some(RepoId::M));
         assert_eq!(State::load(&path, Some(-200)).topic(RepoId::M), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remembers_a_few_messages_per_pull_request() {
+        let mut state = State::default();
+        for message in 0..25 {
+            state.remember("M#4", Posted { chat: -100, message, text: String::new() });
+        }
+        let taken = state.take("M#4");
+        assert_eq!(taken.len(), POSTED_PER_PR);
+        assert_eq!(taken[0].message, 5);
+        assert!(state.take("M#4").is_empty());
     }
 }

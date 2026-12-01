@@ -3,7 +3,7 @@
 
 use crate::api::{Place, Tg};
 use crate::format;
-use crate::state::State;
+use crate::state::{Posted, State};
 use openpres_botkit::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -137,6 +137,40 @@ impl Bot {
 
     async fn reply(&self, ctx: &Ctx, text: &str, markup: Option<&Value>) -> Option<i64> {
         self.send(ctx.place, text, ctx.reply_to, markup).await
+    }
+
+    /// Sends a message about a pull request with its Merge button, and remembers it so it can
+    /// say the pull request is merged (and lose the button) once it is.
+    async fn send_pr(&self, place: Place, text: &str, pr: &PrInfo) -> Option<i64> {
+        let message = self.send(place, text, None, Some(&format::merge_button(pr.repo, pr.number))).await?;
+        let mut state = self.state.lock().await;
+        state.remember(&pr.key(), Posted { chat: place.chat, message, text: text.to_string() });
+        state.save(&self.state_path);
+        Some(message)
+    }
+
+    /// Once a pull request is merged or closed, its messages say so and lose their Merge
+    /// button. Returns the messages changed.
+    async fn finish(&self, pr: &PrInfo) -> Vec<(i64, i64)> {
+        if !pr.merged && pr.state != "closed" {
+            return Vec::new();
+        }
+        let posted = {
+            let mut state = self.state.lock().await;
+            let posted = state.take(&pr.key());
+            if !posted.is_empty() {
+                state.save(&self.state_path);
+            }
+            posted
+        };
+        let mut changed = Vec::new();
+        for message in posted {
+            match self.tg.edit(message.chat, message.message, &format::finished(&message.text, pr), None).await {
+                Ok(()) => changed.push((message.chat, message.message)),
+                Err(e) => log(&format!("couldn't mark {} as done in message {}: {e:#}", pr.label(), message.message)),
+            }
+        }
+        changed
     }
 
     /// Runs the backend; slow requests say "⏳ …" first.
@@ -311,6 +345,9 @@ impl Bot {
         match self.ask::<Outcome>(ctx, &request).await {
             Ok(outcome) => {
                 self.reply(ctx, &html(&outcome.text), None).await;
+                if let Some(pr) = &outcome.pr {
+                    self.finish(pr).await;
+                }
             }
             Err(e) => {
                 self.reply(ctx, &format!("❌ {}", html(&e)), None).await;
@@ -328,6 +365,9 @@ impl Bot {
         match self.ask::<MergeAll>(ctx, &Request::MergeAll(ctx.repo)).await {
             Ok(all) => {
                 self.reply(ctx, &html(&all.text), None).await;
+                for pr in all.results.iter().filter_map(|outcome| outcome.pr.as_ref()) {
+                    self.finish(pr).await;
+                }
             }
             Err(e) => {
                 self.reply(ctx, &format!("❌ {}", html(&e)), None).await;
@@ -348,7 +388,7 @@ impl Bot {
             }
         };
         for pr in &list.prs {
-            self.send(ctx.place, &format::describe(pr), None, Some(&format::merge_button(pr.repo, pr.number))).await;
+            self.send_pr(ctx.place, &format::describe(pr), pr).await;
         }
         if list.prs.is_empty() {
             let text = match ctx.repo {
@@ -454,13 +494,17 @@ impl Bot {
         self.tg.answer_button(id, &format!("Merging {}…", repo.label(number)), false).await;
         match self.backend.call::<Outcome>(&Request::Merge(repo, number)).await {
             Ok(outcome) => {
-                let done = outcome.merged || outcome.pr.as_ref().is_some_and(|pr| pr.merged || pr.state == "closed");
-                if done {
-                    if let Err(e) = self.tg.remove_buttons(ctx.place.chat, message_id).await {
-                        log(&format!("{e:#}"));
+                self.reply(&ctx, &html(&outcome.text), None).await;
+                if let Some(pr) = outcome.pr.as_ref().filter(|pr| pr.merged || pr.state == "closed") {
+                    let changed = self.finish(pr).await;
+                    // A button the bot doesn't remember (an older message): that message too.
+                    if !changed.contains(&(ctx.place.chat, message_id)) {
+                        let text = format::finished(&format::describe(pr), pr);
+                        if let Err(e) = self.tg.edit(ctx.place.chat, message_id, &text, None).await {
+                            log(&format!("{e:#}"));
+                        }
                     }
                 }
-                self.reply(&ctx, &html(&outcome.text), None).await;
             }
             Err(e) => {
                 self.reply(&ctx, &format!("❌ {}", html(&e)), None).await;
@@ -505,7 +549,7 @@ impl Bot {
             }
             let mut sent = false;
             for place in self.home(Some(pr.repo)).await {
-                sent |= self.send(place, &format::announcement(pr), None, Some(&format::merge_button(pr.repo, pr.number))).await.is_some();
+                sent |= self.send_pr(place, &format::announcement(pr), pr).await.is_some();
             }
             if !sent {
                 continue;
@@ -517,6 +561,34 @@ impl Bot {
             }
             if let Err(e) = self.backend.call::<Value>(&Request::Label(pr.repo, pr.number, ANNOUNCED.into())).await {
                 log(&format!("couldn't label {}: {e}", pr.label()));
+            }
+        }
+        self.check_finished(&open, &unread).await;
+    }
+
+    /// The pull requests with remembered messages that aren't open any more (merged on GitHub,
+    /// say): their messages say so and lose their button.
+    async fn check_finished(&self, open: &BTreeSet<String>, unread: &HashSet<RepoId>) {
+        let keys: Vec<String> = self.state.lock().await.posted.keys().filter(|key| !open.contains(*key)).cloned().collect();
+        for key in keys {
+            let Some((repo, number)) = parse_key(&key) else {
+                self.state.lock().await.take(&key);
+                continue;
+            };
+            if unread.contains(&repo) {
+                continue;
+            }
+            match self.backend.call::<PrAnswer>(&Request::Pr(repo, number)).await {
+                Ok(answer) if answer.pr.merged || answer.pr.state == "closed" => {
+                    self.finish(&answer.pr).await;
+                }
+                Ok(_) => {}
+                Err(e) if e.contains("no such pull request") => {
+                    let mut state = self.state.lock().await;
+                    state.take(&key);
+                    state.save(&self.state_path);
+                }
+                Err(e) => log(&format!("checking {}: {e}", repo.label(number))),
             }
         }
     }
@@ -533,6 +605,18 @@ impl Bot {
             *last = problem;
         }
     }
+}
+
+/// What `openpres-dev pr` prints.
+#[derive(serde::Deserialize)]
+struct PrAnswer {
+    pr: PrInfo,
+}
+
+/// "M#4" → the Manager's #4.
+fn parse_key(key: &str) -> Option<(RepoId, u64)> {
+    let (repo, number) = key.split_once('#')?;
+    Some((RepoId::parse(repo)?, number.parse().ok()?))
 }
 
 fn unknown_repo_text(word: &str) -> String {
@@ -559,5 +643,12 @@ mod tests {
         assert_eq!(parse_command("hello there", "bot"), None);
         assert_eq!(parse_command("/", "bot"), None);
         assert_eq!(parse_command("/release\nM", "bot"), cmd("release", "M"));
+    }
+
+    #[test]
+    fn keys() {
+        assert_eq!(parse_key("M#4"), Some((RepoId::M, 4)));
+        assert_eq!(parse_key("server#97"), Some((RepoId::Server, 97)));
+        assert_eq!(parse_key("X#1"), None);
     }
 }

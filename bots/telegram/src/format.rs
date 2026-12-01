@@ -35,6 +35,29 @@ pub fn announcement(pr: &PrInfo) -> String {
     format!("🆕 New pull request\n{}", describe(pr))
 }
 
+/// "2026-12-01T16:44:00Z" → "1 Dec, 17:44" (this computer's time zone).
+fn when(iso: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(iso).ok()?;
+    Some(at.with_timezone(&chrono::Local).format("%-d %b, %H:%M").to_string())
+}
+
+/// The first line of a pull request's messages once it's done.
+pub fn status(pr: &PrInfo) -> String {
+    if pr.merged {
+        let at = pr.merged_at.as_deref().and_then(when).map(|at| format!(" · {at}")).unwrap_or_default();
+        format!("✅ <b>Merged</b> into {}{at}", html(&pr.base))
+    } else {
+        "✖️ <b>Closed</b> without merging".to_string()
+    }
+}
+
+/// A message about a pull request that's done: the status takes the place of "New pull
+/// request" (or goes on top). The message loses its button when it's edited to this.
+pub fn finished(text: &str, pr: &PrInfo) -> String {
+    let body = text.strip_prefix("🆕 New pull request\n").unwrap_or(text);
+    format!("{}\n{body}", status(pr))
+}
+
 /// The button's data: "merge:97" for the server, "merge:OpenPres-M:4" for the others (as the
 /// old bot made them, so its buttons keep working).
 pub fn merge_data(repo: RepoId, number: u64) -> String {
@@ -160,6 +183,30 @@ mod tests {
         }
         assert_eq!(parse_merge_data("merge:OpenPres-X:1"), None);
         assert_eq!(parse_merge_data("release:M"), None);
+    }
+
+    #[test]
+    fn finished_messages() {
+        let mut pr = PrInfo {
+            repo: RepoId::M,
+            number: 4,
+            title: "t".into(),
+            url: "u".into(),
+            base: "develop".into(),
+            head: "feature/x".into(),
+            draft: false,
+            state: "closed".into(),
+            merged: true,
+            merged_at: Some("2026-12-01T16:44:00Z".into()),
+            labels: vec![],
+        };
+        let done = finished("🆕 New pull request\n<b>M#4</b> t", &pr);
+        assert!(done.starts_with("✅ <b>Merged</b> into develop · 1 Dec, "), "{done}");
+        assert!(done.ends_with("\n<b>M#4</b> t"), "{done}");
+        assert!(finished("<b>M#4</b> t", &pr).ends_with("\n<b>M#4</b> t"));
+        pr.merged = false;
+        pr.merged_at = None;
+        assert_eq!(finished("<b>M#4</b> t", &pr), "✖️ <b>Closed</b> without merging\n<b>M#4</b> t");
     }
 
     #[test]
