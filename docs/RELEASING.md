@@ -65,7 +65,9 @@ They all sort the same way: 0.7.0 < 0.7.0.3 beta < 0.7.1 < 0.7.1.1 beta < 0.8.0.
 
 The server for every computer (`package.yaml`): Windows and Linux, x64 and ARM. Each
 build takes the newest Manager's web build (with betas, for a beta; `tauri/scripts/fetch-manager.mjs`),
-which the server serves to browsers and shows in its own windows. The installers are signed
+which the server serves to browsers and shows in its own windows. When the Manager is being
+released at the same moment, the build waits for it (up to 45 minutes), so releasing both
+together gives the server the new Manager; the release notes say which Manager is inside. The installers are signed
 for updates with the `TAURI_SIGNING_PRIVATE_KEY` secret, and every release publishes
 `latest.json`, where installed servers look for updates, and replaces it on the "beta-feed"
 release, where servers in the beta program look. Test builds of any branch: the **Build

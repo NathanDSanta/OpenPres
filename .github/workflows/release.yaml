@@ -94,6 +94,7 @@ jobs:
       NAME: ${{ needs.plan.outputs.name }}
       BETA: ${{ needs.plan.outputs.beta }}
       NOTES: ${{ needs.plan.outputs.notes }}
+      MANAGER: ${{ needs.build.outputs.manager }}
     steps:
       - uses: actions/checkout@v4
 
@@ -143,6 +144,7 @@ jobs:
               if (table) console.log(`${table}\n`);
             '
             printf '%s\n' "$NOTES"
+            if [ -n "$MANAGER" ]; then printf '\nWith the Manager %s inside.\n' "$MANAGER"; fi
           } > notes.md
           if [ -f latest.json ]; then cp latest.json release/; fi
           flags=()
