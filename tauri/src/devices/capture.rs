@@ -172,29 +172,67 @@ fn run_nokhwa(raw: &str, session: &Session, (width, height, fps): (u32, u32, u32
     Ok(())
 }
 
+/// OPENPRES_MOCK_PICTURE=<a .jpg file>: the mock cameras show this picture (filling the
+/// frame) instead of the test pattern, for screenshots that look like a real room. The
+/// capture card shows all of it, the other mock cameras a closer shot of its middle.
+fn mock_picture(name: &str, w: u32, h: u32) -> Option<Arc<Vec<u8>>> {
+    let path = std::env::var_os("OPENPRES_MOCK_PICTURE")?;
+    let picture = image::open(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|img| {
+            let img = if name == "capture0" {
+                img
+            } else {
+                let (cw, ch) = (img.width() * 11 / 20, img.height() * 11 / 20);
+                img.crop_imm((img.width() - cw) / 2, (img.height() - ch) / 2, cw, ch)
+            };
+            let img = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgb8();
+            let mut out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+                .encode_image(&img)
+                .map_err(|e| e.to_string())?;
+            Ok(out)
+        });
+    match picture {
+        Ok(jpeg) => Some(Arc::new(jpeg)),
+        Err(e) => {
+            tracing::warn!("OPENPRES_MOCK_PICTURE {}: {e}; showing the test pattern", std::path::Path::new(&path).display());
+            None
+        }
+    }
+}
+
 /// A moving test pattern for the mock devices (OPENPRES_MOCK_DEVICES), at the configured
-/// size and frame rate, so the stream's smoothness can be checked without a camera.
+/// size and frame rate, so the stream's smoothness can be checked without a camera; or the
+/// picture of OPENPRES_MOCK_PICTURE.
 fn run_mock(name: &str, session: &Session, (w, h, fps): (u32, u32, u32)) -> Result<(), String> {
     let (w, h) = (w.clamp(160, 1920), h.clamp(90, 1080));
     let period = std::time::Duration::from_secs_f64(1.0 / fps.clamp(1, 60) as f64);
     let mut next = std::time::Instant::now();
     let mut t = 0u32;
     let shift = name.bytes().fold(0u32, |a, b| a.wrapping_add(b as u32));
+    let picture = mock_picture(name, w, h);
     while !session.stop.load(Ordering::Relaxed) {
         if now_ms() - session.last_access.load(Ordering::Relaxed) > IDLE_STOP_MS {
             break;
         }
-        let img = image::RgbImage::from_fn(w, h, |x, y| {
-            let bar = ((x + t * 4 + shift) / (w / 8).max(1)) % 6;
-            let base: [u8; 3] = [[200, 60, 60], [60, 200, 60], [60, 60, 200], [200, 200, 60], [60, 200, 200], [200, 60, 200]][bar as usize];
-            let shade = (y * 255 / h) as u8 / 3;
-            image::Rgb([base[0].saturating_sub(shade), base[1].saturating_sub(shade), base[2].saturating_sub(shade)])
-        });
-        let mut out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70)
-            .encode_image(&img)
-            .map_err(|e| e.to_string())?;
-        *session.latest.write().unwrap() = Some(Arc::new(out));
+        let frame = match &picture {
+            Some(picture) => picture.clone(),
+            None => {
+                let img = image::RgbImage::from_fn(w, h, |x, y| {
+                    let bar = ((x + t * 4 + shift) / (w / 8).max(1)) % 6;
+                    let base: [u8; 3] = [[200, 60, 60], [60, 200, 60], [60, 60, 200], [200, 200, 60], [60, 200, 200], [200, 60, 200]][bar as usize];
+                    let shade = (y * 255 / h) as u8 / 3;
+                    image::Rgb([base[0].saturating_sub(shade), base[1].saturating_sub(shade), base[2].saturating_sub(shade)])
+                });
+                let mut out = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70)
+                    .encode_image(&img)
+                    .map_err(|e| e.to_string())?;
+                Arc::new(out)
+            }
+        };
+        *session.latest.write().unwrap() = Some(frame);
         session.seq.fetch_add(1, Ordering::Relaxed);
         t = t.wrapping_add(1);
         next += period;

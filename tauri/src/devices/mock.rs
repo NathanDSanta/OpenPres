@@ -48,7 +48,9 @@ impl AudioInputProvider for MockAudioProvider {
     }
 }
 /// A ready-made registry with fake hardware, for demos and for working without devices.
-/// Enable it by starting the app with the OPENPRES_MOCK_DEVICES environment variable set.
+/// Enable it by starting the app with the OPENPRES_MOCK_DEVICES environment variable set;
+/// OPENPRES_MOCK_PICTURE=<a .jpg file> makes the cameras show that picture instead of colour
+/// bars (devices/capture.rs).
 pub fn demo_registry() -> DeviceRegistry {
     let video = MockVideoProvider::new(vec![
         VideoDevice {
