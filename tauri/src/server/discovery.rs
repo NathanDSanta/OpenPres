@@ -2,9 +2,14 @@
 //! name, id, port and power state. Managers (the Manager program, OpenPres-M) and the apps
 //! listen and list them. A server also answers as `openpres.local`, so a browser can open
 //! http://openpres.local:8787 without knowing its address.
+//!
+//! Only IPv4 addresses are announced: the server listens on IPv4 (api::serve), so an IPv6
+//! address (often link-local, fe80::…) would send phones somewhere nothing answers. And the
+//! announced host is a name of its own (`openpres-<id>.local`), not the computer's: Windows
+//! answers for the computer's name itself, with its IPv6 and every network adapter's address.
 
 use crate::{config::Power, state::SharedState};
-use mdns_sd::{ServiceDaemon, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
 use std::time::Duration;
 
 pub const SERVICE: &str = "_openpres._tcp.local.";
@@ -57,12 +62,15 @@ fn service_infos(a: &Announcement) -> Vec<ServiceInfo> {
 }
 
 fn service_info(a: &Announcement) -> Option<ServiceInfo> {
-    let host = format!("{}.local.", dns_label(&crate::config::host_name()));
+    let short = &a.id[..8.min(a.id.len())];
+    let host = format!("openpres-{short}.local.");
     // Unique even when two servers share a name; managers show the name from the TXT record.
-    let instance = format!("{}-{}", dns_label(&a.name), &a.id[..8.min(a.id.len())]);
+    let instance = format!("{}-{short}", dns_label(&a.name));
+    let computer = crate::config::host_name();
     let properties = [
         ("id", a.id.as_str()),
         ("name", a.name.as_str()),
+        ("computer", computer.as_str()),
         ("power", power_name(a.power)),
         ("version", env!("CARGO_PKG_VERSION")),
         ("oldest_manager", crate::compatibility::COMPATIBILITY.oldest_manager.as_str()),
@@ -84,6 +92,9 @@ pub fn spawn_announcer(s: SharedState) {
                 return;
             }
         };
+        if let Err(e) = daemon.disable_interface(IfKind::IPv6) {
+            tracing::warn!("discovery: could not leave out IPv6: {e}");
+        }
         let mut rx = s.events.subscribe();
         let mut current: Option<(Announcement, Vec<String>)> = None;
         loop {
@@ -134,6 +145,41 @@ mod tests {
         let info = service_info(&a).unwrap();
         assert!(info.get_fullname().starts_with("Sala-principal-00000000."));
         assert_eq!(info.get_property_val_str("name"), Some("Sala principal"));
+        assert_eq!(info.get_property_val_str("computer"), Some(crate::config::host_name().as_str()));
+    }
+
+    #[test]
+    fn the_announced_host_is_openpres_own_name() {
+        // Not the computer's name: Windows answers for that one too, with IPv6 addresses.
+        let a = Announcement { id: "99715ae4-2272-4371-9cc6-4d770d2dd84b".into(), name: "WinVM".into(), port: 8787, power: Power::Active };
+        assert_eq!(service_info(&a).unwrap().get_hostname(), "openpres-99715ae4.local.");
+    }
+
+    /// A real announcement, found by another mDNS client on this computer's network: only
+    /// IPv4 addresses, under OpenPres's own host name. Needs multicast on the network (run
+    /// with `cargo test -- --ignored`).
+    #[test]
+    #[ignore]
+    fn found_by_another_client_with_ipv4_only() {
+        let a = Announcement { id: uuid::Uuid::new_v4().to_string(), name: "Test hall".into(), port: 8787, power: Power::Active };
+        let server = ServiceDaemon::new().unwrap();
+        server.disable_interface(IfKind::IPv6).unwrap();
+        server.register(service_info(&a).unwrap()).unwrap();
+        let client = ServiceDaemon::new().unwrap();
+        let rx = client.browse(SERVICE).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while let Ok(event) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            if let mdns_sd::ServiceEvent::ServiceResolved(info) = event {
+                if info.get_property_val_str("id") != Some(a.id.as_str()) {
+                    continue;
+                }
+                assert_eq!(info.get_hostname(), format!("openpres-{}.local.", &a.id[..8]));
+                assert!(!info.get_addresses().is_empty());
+                assert!(info.get_addresses().iter().all(|ip| ip.is_ipv4()), "{:?}", info.get_addresses());
+                return;
+            }
+        }
+        panic!("the announcement wasn't found");
     }
 
     #[test]
