@@ -2,8 +2,9 @@
 # are (scripts/release/assets.mjs): used by release.yaml (releases and betas) and build.yaml
 # (test builds). The Manager's web build goes inside (tauri/scripts/fetch-manager.mjs).
 #
-# Main platforms (Windows x64, macOS Apple Silicon, Linux x64) must build. The others
-# (Windows ARM64, macOS Intel, Linux ARM64) are extras: when one fails, the rest still ship.
+# Main platforms (Windows x64, Linux x64) must build. The others (Windows ARM64, Linux ARM64)
+# are extras: when one fails, the rest still ship. No macOS: GitHub's macOS runners often
+# never start, which held whole releases back.
 name: Package
 
 on:
@@ -26,7 +27,7 @@ on:
         type: string
         default: ''
       platforms:
-        description: "all, or main (Windows x64, macOS Apple Silicon, Linux x64)."
+        description: "all, or main (Windows x64, Linux x64)."
         type: string
         default: all
       release_tag:
@@ -51,10 +52,8 @@ jobs:
         run: |
           all='[
             {"id":"windows-x64","runner":"windows-latest","target":"x86_64-pc-windows-msvc","main":true},
-            {"id":"macos-arm64","runner":"macos-latest","target":"aarch64-apple-darwin","main":true},
             {"id":"linux-x64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","main":true},
             {"id":"windows-arm64","runner":"windows-11-arm","target":"aarch64-pc-windows-msvc","main":false},
-            {"id":"macos-x64","runner":"macos-latest","target":"x86_64-apple-darwin","main":false},
             {"id":"linux-arm64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","main":false}
           ]'
           if [ "$WHICH" = "main" ]; then all="$(echo "$all" | jq -c '[.[] | select(.main)]')"; fi

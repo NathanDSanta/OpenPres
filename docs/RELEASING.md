@@ -63,7 +63,7 @@ They all sort the same way: 0.7.0 < 0.7.0.3 beta < 0.7.1 < 0.7.1.1 beta < 0.8.0.
 
 ## This repository's builds
 
-The server for every computer (`package.yaml`): Windows, macOS and Linux, x64 and ARM. Each
+The server for every computer (`package.yaml`): Windows and Linux, x64 and ARM. Each
 build takes the newest Manager's web build (with betas, for a beta; `tauri/scripts/fetch-manager.mjs`),
 which the server serves to browsers and shows in its own windows. The installers are signed
 for updates with the `TAURI_SIGNING_PRIVATE_KEY` secret, and every release publishes

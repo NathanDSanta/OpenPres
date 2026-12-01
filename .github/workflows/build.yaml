@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: "main (Windows x64, macOS Apple Silicon, Linux x64) or all"
+        description: "main (Windows x64, Linux x64) or all"
         type: choice
         options: [ main, all ]
         default: main

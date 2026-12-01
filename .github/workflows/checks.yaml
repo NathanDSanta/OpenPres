@@ -44,8 +44,6 @@ jobs:
             os_name: 'linux'
           - platform: 'windows-latest'
             os_name: 'windows'
-          - platform: 'macos-latest'
-            os_name: 'macos'
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
