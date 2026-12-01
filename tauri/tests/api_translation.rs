@@ -88,12 +88,12 @@ async fn phones_listen_to_a_track_while_it_is_on() {
     // Phones see the tracks without a login, and nothing else.
     let (status, phone, _) = call(&app, "", "GET", "/api/translation/tracks", None).await;
     assert_eq!(status, 200);
-    assert_eq!(phone["tracks"], json!([{ "language": "es", "name": "Español", "live": false, "captions": false }]));
+    assert_eq!(phone["tracks"], json!([{ "id": "es", "language": "es", "lang": "es", "name": "Español", "live": false, "captions": false }]));
     assert_eq!(call(&app, "", "GET", "/api/translation", None).await.0, 401);
     assert_eq!(call(&app, "", "PUT", "/api/translation", Some(json!({ "tracks": [] }))).await.0, 401);
     assert_eq!(call(&app, "", "GET", "/api/audio/buses/9/listen", None).await.0, 401);
     let (status, err, _) = call(&app, "", "GET", "/api/translation/tracks/es/listen", None).await;
-    assert_eq!((status, err["error"].clone()), (409, json!("conflict: Spanish translation: off")));
+    assert_eq!((status, err["error"].clone()), (409, json!("conflict: Español: off")));
     assert_eq!(call(&app, "", "GET", "/api/translation/tracks/fr/listen", None).await.0, 404);
 
     // On, without a bus: says why phones hear nothing.
@@ -138,4 +138,42 @@ async fn phones_listen_to_a_track_while_it_is_on() {
     call(&app, &admin, "PUT", "/api/translation", Some(json!({ "tracks": [{ "language": "es", "on": true, "bus": 9 }] }))).await;
     assert_eq!(call(&app, &admin, "PUT", "/api/power", Some(json!({ "power": "sleep" }))).await.0, 200);
     assert_eq!(call(&app, "", "GET", "/api/translation/tracks/es/listen", None).await.0, 409);
+}
+
+#[tokio::test]
+async fn the_admin_adds_channels() {
+    let app = app();
+    let admin = admin(&app).await;
+
+    // Two interpreters into Spanish and one into Romanian; new channels come without a key.
+    let channels = json!({ "tracks": [
+        { "id": "es", "name": "Español", "language": "es", "on": true, "bus": 9 },
+        { "name": "Español (niños)", "language": "es", "on": true, "bus": 10 },
+        { "name": "", "language": "ro", "on": false, "bus": 11 },
+    ] });
+    let (status, t, _) = call(&app, &admin, "PUT", "/api/translation", Some(channels)).await;
+    assert_eq!(status, 200);
+    let ids: Vec<&str> = t["tracks"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["es", "es-2", "ro"]);
+    assert_eq!(t["tracks"][2]["name"], "Română");
+    assert!(t["languages"].as_array().unwrap().len() > 20);
+
+    // Phones list all three, in order, and listen by key.
+    let (_, phone, _) = call(&app, "", "GET", "/api/translation/tracks", None).await;
+    let names: Vec<&str> = phone["tracks"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Español", "Español (niños)", "Română"]);
+    let res = app.router.clone().oneshot(request("GET", "/api/translation/tracks/es-2/listen", "", None)).await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let (status, err, _) = call(&app, "", "GET", "/api/translation/tracks/ro/listen", None).await;
+    assert_eq!((status, err["error"].clone()), (409, json!("conflict: Română: off")));
+    // Apps that listened by language get the first channel in it.
+    assert_eq!(app.router.clone().oneshot(request("GET", "/api/translation/tracks/es/listen", "", None)).await.unwrap().status().as_u16(), 200);
+    assert_eq!(call(&app, "", "GET", "/api/translation/tracks/fr/listen", None).await.0, 404);
+
+    // Removing a channel: phones don't see it any more.
+    let (_, t, _) = call(&app, &admin, "PUT", "/api/translation", Some(json!({ "tracks": [t["tracks"][0].clone(), t["tracks"][2].clone()] }))).await;
+    assert_eq!(t["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(call(&app, "", "GET", "/api/translation/tracks/es-2/listen", None).await.0, 404);
+    // Unknown languages are refused.
+    assert_eq!(call(&app, &admin, "PUT", "/api/translation", Some(json!({ "tracks": [{ "name": "X", "language": "xx" }] }))).await.0, 400);
 }
