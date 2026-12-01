@@ -7,7 +7,10 @@
 //   node tauri/scripts/fetch-manager.mjs --tag v0.7.0 that release
 //   node tauri/scripts/fetch-manager.mjs --from ../OpenPres-M/dist   a local build
 //   node tauri/scripts/fetch-manager.mjs --source develop            built from OpenPres-M's develop
+//   node tauri/scripts/fetch-manager.mjs --which [--beta] [--wait]   only print the tag it would take
 //
+// --wait first waits (up to 45 minutes) while a release or beta of the Manager is being made,
+// so a server released together with the Manager gets that Manager, not the one before.
 // Before the Manager's first release, it builds from OpenPres-M's develop (git, npm).
 // --out <folder> puts it somewhere else than tauri/manager-web.
 // It does nothing when tauri/manager-web is already there (--force fetches again).
@@ -27,19 +30,48 @@ const value = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const out = resolve(value("--out") ?? join(dirname(fileURLToPath(import.meta.url)), "..", "manager-web"));
+/** The Manager's workflows that publish releases (betas come through "Beta"). */
+const PUBLISHING = new Set(["Release", "Beta"]);
+const WAIT_MINUTES = 45;
 
 /** The release to take: the asked tag, or the newest (stable, or any with betas). */
 export function pickRelease(releases, { tag, beta }) {
   return releases.find((r) => !r.draft && (tag ? r.tag_name === tag : beta || !r.prerelease) && r.assets?.some((a) => ASSET.test(a.name))) ?? null;
 }
 
+/** Runs of the Manager's release workflows still going (started less than two hours ago). */
+export function publishing(runs, now = Date.now()) {
+  return runs.filter((r) => PUBLISHING.has(r.name) && r.status !== "completed" && now - Date.parse(r.created_at) < 2 * 3600_000);
+}
+
+/** Waits while the Manager is being released (logs to stderr, so --which prints only the tag). */
+async function waitForReleases(headers) {
+  const until = Date.now() + WAIT_MINUTES * 60_000;
+  for (;;) {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/actions/runs?per_page=30`, { headers });
+    if (!res.ok) {
+      console.error(`Can't see ${REPO}'s workflows (GitHub answered ${res.status}): not waiting.`);
+      return;
+    }
+    const busy = publishing((await res.json()).workflow_runs ?? []);
+    if (busy.length === 0) return;
+    if (Date.now() > until) {
+      console.error(`::warning::The Manager's ${busy.map((r) => r.name).join(", ")} is still running after ${WAIT_MINUTES} minutes: taking the newest Manager release there is.`);
+      return;
+    }
+    console.error(`Waiting for the Manager's ${busy.map((r) => `${r.name} (${r.html_url})`).join(", ")}…`);
+    await new Promise((r) => setTimeout(r, 20_000));
+  }
+}
+
 async function main() {
-  if (existsSync(join(out, "index.html")) && !flag("--force")) {
+  const which = flag("--which");
+  if (!which && existsSync(join(out, "index.html")) && !flag("--force")) {
     console.log(`The Manager's web build is already in ${out} (--force fetches it again).`);
     return;
   }
   const from = value("--from");
-  rmSync(out, { recursive: true, force: true });
+  if (!which) rmSync(out, { recursive: true, force: true });
   if (from) {
     if (!existsSync(join(from, "index.html"))) throw new Error(`${from} has no index.html: build the Manager first (npm run build in OpenPres-M)`);
     cpSync(from, out, { recursive: true });
@@ -59,7 +91,17 @@ async function main() {
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${REPO}'s releases`);
   const source = value("--source");
   if (source) return build(source);
+  if (flag("--wait")) {
+    await waitForReleases(headers);
+    res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${REPO}'s releases`);
+  }
   const release = pickRelease(await res.json(), { tag: value("--tag"), beta: flag("--beta") });
+  if (which) {
+    // Nothing (no release with a web build yet): the build jobs build it from develop.
+    console.log(release?.tag_name ?? "");
+    return;
+  }
   if (!release && !value("--tag")) {
     console.warn(`No Manager release with a web build in ${REPO} yet: building it from develop.`);
     return build("develop");

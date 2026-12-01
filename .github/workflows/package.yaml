@@ -1,6 +1,8 @@
 # Builds the server's installers for every platform and gives them names that say what they
 # are (scripts/release/assets.mjs): used by release.yaml (releases and betas) and build.yaml
-# (test builds). The Manager's web build goes inside (tauri/scripts/fetch-manager.mjs).
+# (test builds). The Manager's web build goes inside (tauri/scripts/fetch-manager.mjs): the
+# Platforms job picks it once, after waiting for a Manager release still being made, so every
+# platform gets the same one and a server released together with the Manager gets the new one.
 #
 # Main platforms (Windows x64, Linux x64) must build. The others (Windows ARM64, Linux ARM64)
 # are extras: when one fails, the rest still ship. No macOS: GitHub's macOS runners often
@@ -38,6 +40,10 @@ on:
         description: Make signed update bundles (needs the TAURI_SIGNING_PRIVATE_KEY secret).
         type: boolean
         default: false
+    outputs:
+      manager:
+        description: The Manager release inside (its tag), or empty when it was built from develop.
+        value: ${{ jobs.platforms.outputs.manager }}
 
 jobs:
   platforms:
@@ -45,7 +51,28 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
+      manager: ${{ steps.manager.outputs.tag }}
     steps:
+      - name: Get the release scripts
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: tauri/scripts
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      # The newest Manager release (with betas, for a beta), once the Manager's own release or
+      # beta that may be running has finished.
+      - name: Which Manager
+        id: manager
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(node tauri/scripts/fetch-manager.mjs --which --wait ${{ inputs.beta && '--beta' || '' }})"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "The Manager inside: ${tag:-built from its develop branch}" >> "$GITHUB_STEP_SUMMARY"
+
       - id: pick
         env:
           WHICH: ${{ inputs.platforms }}
@@ -137,12 +164,18 @@ jobs:
 
       - run: npm ci
 
-      # What the server serves to browsers and shows in its own windows: the newest Manager
-      # release (with betas, for a beta).
+      # What the server serves to browsers and shows in its own windows: the Manager release
+      # the Platforms job picked.
       - name: The Manager's web build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node .release-tools/tauri/scripts/fetch-manager.mjs --out tauri/manager-web ${{ inputs.beta && '--beta' || '' }}
+          MANAGER: ${{ needs.platforms.outputs.manager }}
+        run: |
+          if [ -n "$MANAGER" ]; then
+            node .release-tools/tauri/scripts/fetch-manager.mjs --out tauri/manager-web --tag "$MANAGER"
+          else
+            node .release-tools/tauri/scripts/fetch-manager.mjs --out tauri/manager-web ${{ inputs.beta && '--beta' || '' }}
+          fi
 
       - name: Build
         run: |
