@@ -113,7 +113,6 @@ Run anyway**).
 | [docs/UPDATES.md](docs/UPDATES.md) | How the server updates, automatic updates and the beta program |
 | [docs/WINDOWS-INSTALLER.md](docs/WINDOWS-INSTALLER.md) | The Windows installer's pages (server, other programs) and the tray icon |
 | [docs/RELEASING.md](docs/RELEASING.md) | Branches, versions, and how releases are made |
-| [docs/TELEGRAM.md](docs/TELEGRAM.md) | Merging pull requests from Telegram |
 
 ## Building from source
 

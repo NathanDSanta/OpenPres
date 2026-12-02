@@ -148,7 +148,7 @@ test("a version in every form", () => {
   assert.throws(() => versionForms("0.7"));
 });
 
-test("stable releases: /release bumps Y, /hotfix bumps Z, major only when asked", () => {
+test("stable releases: a release bumps Y, a hotfix bumps Z, major only when asked", () => {
   const hotfix = { branch: "hotfix/crash", type: "fix" };
   const feature = { branch: "feature/x", type: "feat" };
   const docs = { branch: "docs/y", type: "docs" };
@@ -162,7 +162,7 @@ test("stable releases: /release bumps Y, /hotfix bumps Z, major only when asked"
   assert.equal(bumped("0.7.3", "major"), "1.0.0");
 });
 
-test("plan.mjs through betas, /release and /hotfix", () => {
+test("plan.mjs through betas, a release and a hotfix", () => {
   const dir = mkdtempSync(join(tmpdir(), "plan-"));
   const plan = join(process.cwd(), "scripts/release/plan.mjs");
   const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -199,7 +199,7 @@ test("plan.mjs through betas, /release and /hotfix", () => {
     tag(p.tag);
     assert.equal(run("beta").version, "", "nothing new since the last beta");
 
-    // /release: develop into main bumps Y.
+    // A release: develop into main bumps Y.
     g("checkout", "-q", "main");
     g("merge", "-q", "--no-ff", "develop", "-m", "Merge pull request #90 from o/develop", "-m", "Release v0.7.0");
     p = run("stable");
@@ -214,7 +214,7 @@ test("plan.mjs through betas, /release and /hotfix", () => {
     assert.equal(p.version, "0.7.0.1");
     tag(p.tag);
 
-    // /hotfix: a hotfix PR into main bumps Z.
+    // A hotfix: a hotfix PR into main bumps Z.
     pr("hotfix/crash", "fix: crash", "main");
     p = run("stable");
     assert.deepEqual([p.version, p.hotfix], ["0.7.1", "true"]);
