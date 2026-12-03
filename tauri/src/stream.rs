@@ -253,7 +253,13 @@ impl StreamManager {
         };
 
         let channels: u8 = if settings.mono { 1 } else { 2 };
-        let params = encoders::Params { fps: settings.fps, kbps: settings.video_kbps, constant: rtmp, preset: settings.x264_preset.clone() };
+        let params = encoders::Params {
+            fps: settings.fps,
+            kbps: settings.video_kbps,
+            constant: rtmp,
+            preset: settings.x264_preset.clone(),
+            filler: rtmp && encoders::filler(ffmpeg, encoder),
+        };
         let mut cmd = Command::new(ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "warning", "-nostats", "-stats_period", "1", "-progress", "pipe:2"])
             .args(encoders::input_args(encoder))
@@ -272,10 +278,7 @@ impl StreamManager {
         );
         match (rtmp, &recording) {
             (true, Some(file)) => {
-                cmd.args(["-f", "tee"]).arg(format!(
-                    "[f=flv:onfail=ignore]{rtmp_target}|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{}",
-                    file.display()
-                ));
+                cmd.args(["-f", "tee"]).arg(tee_outputs(&rtmp_target, &file.display().to_string()));
             }
             (true, None) => {
                 cmd.args(["-f", "flv"]).arg(&rtmp_target);
@@ -387,12 +390,16 @@ impl StreamManager {
             let stop = stop.clone();
             let feed = feed.clone();
             let hub = hub.clone();
+            let recording = recording.clone();
             thread::Builder::new()
                 .name("stream-log".into())
                 .spawn(move || {
                     let hide_key = hide_key;
                     let mut lines: VecDeque<String> = VecDeque::new();
                     let mut progress = EncoderProgress::default();
+                    let mut bitrate_known = false;
+                    let mut out_time: Option<f64> = None;
+                    let mut sizes = RecordingRate::default();
                     if let Some(stderr) = stderr {
                         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                             let line = line.trim().to_string();
@@ -400,8 +407,25 @@ impl StreamManager {
                                 match key {
                                     "fps" => progress.fps = value.parse().unwrap_or(0.0),
                                     "speed" => progress.speed = value.trim_end_matches('x').trim().parse().unwrap_or(0.0),
-                                    "bitrate" => progress.kbps = value.trim_end_matches("kbits/s").trim().parse().unwrap_or(0.0),
-                                    "progress" => status.lock().unwrap().progress = Some(progress.clone()),
+                                    "bitrate" => {
+                                        let kbps = value.trim_end_matches("kbits/s").trim().parse().ok();
+                                        bitrate_known = kbps.is_some();
+                                        progress.kbps = kbps.unwrap_or(0.0);
+                                    }
+                                    "out_time_us" => out_time = value.parse::<f64>().ok().map(|us| us / 1e6),
+                                    "progress" => {
+                                        // Streaming and recording at once (the tee muxer), ffmpeg
+                                        // reports no bitrate ("N/A", shown as 0): the recording
+                                        // gets the same picture and sound, so its growth tells.
+                                        if !bitrate_known {
+                                            if let (Some(file), Some(t)) = (&recording, out_time) {
+                                                if let Ok(meta) = std::fs::metadata(file) {
+                                                    progress.kbps = sizes.add(t, meta.len()).unwrap_or(progress.kbps);
+                                                }
+                                            }
+                                        }
+                                        status.lock().unwrap().progress = Some(progress.clone());
+                                    }
                                     _ => {}
                                 }
                                 continue;
@@ -586,12 +610,112 @@ mod tests {
     }
 
     #[test]
+    fn windows_paths_reach_the_tee_muxer_whole() {
+        let arg = super::tee_outputs(
+            "rtmp://a.rtmp.youtube.com/live2/abcd-efgh",
+            r"C:\Users\Ana\Videos\OpenPres\OpenPres 2026-12-03 18-00-00.mp4",
+        );
+        assert_eq!(
+            arg,
+            r"[f=flv:onfail=ignore]'rtmp://a.rtmp.youtube.com/live2/abcd-efgh'|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]'C:\Users\Ana\Videos\OpenPres\OpenPres 2026-12-03 18-00-00.mp4'"
+        );
+        assert_eq!(super::tee_quote("it's"), r"'it'\''s'");
+    }
+
+    /// Streams to one file and records to another through ffmpeg's tee muxer, in a folder
+    /// whose name has every character the tee muxer treats specially.
+    /// `OPENPRES_TEST_FFMPEG=… cargo test --lib stream -- --ignored`
+    #[test]
+    #[ignore]
+    fn the_tee_muxer_writes_to_awkward_folders() {
+        let ffmpeg = std::env::var("OPENPRES_TEST_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+        let base = std::env::temp_dir().join(format!("openpres-tee-{}", std::process::id()));
+        let dir = if cfg!(windows) { base.join("Ana's [videos] a|b") } else { base.join(r"Ana's [videos] a|b\c") };
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("live.flv");
+        let file = dir.join("OpenPres 2026-12-03 18-00-00.mp4");
+        let status = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30", "-t", "1", "-map", "0:v"])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-flags", "+global_header", "-f", "tee"])
+            .arg(super::tee_outputs(&live.display().to_string(), &file.display().to_string()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(std::fs::metadata(&live).unwrap().len() > 0);
+        assert!(std::fs::metadata(&file).unwrap().len() > 0);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn the_bitrate_comes_from_the_recording_when_ffmpeg_cannot_tell() {
+        let mut rate = super::RecordingRate::default();
+        // 2500 kbit/s, written in 2 s fragments (a step every other second).
+        let size = |t: f64| ((t / 2.0).floor() * 2.0 * 2500.0 * 1000.0 / 8.0) as u64;
+        assert_eq!(rate.add(1.0, size(1.0)), None, "one sample");
+        assert_eq!(rate.add(1.0, size(1.0)), None, "the same time again");
+        let mut last = None;
+        for t in 2..=20 {
+            last = rate.add(t as f64 + 0.5, size(t as f64 + 0.5));
+            if t >= 4 {
+                let kbps = last.unwrap();
+                assert!((2000.0..=3400.0).contains(&kbps), "{t}: {kbps}");
+            }
+        }
+        assert!((last.unwrap() - 2500.0).abs() < 500.0);
+    }
+
+    #[test]
     fn ffmpeg_progress_lines() {
         assert_eq!(progress_entry("speed=1.01x"), Some(("speed", "1.01x")));
         assert_eq!(progress_entry("progress=continue"), Some(("progress", "continue")));
         assert_eq!(progress_entry("[flv @ 0x55] Failed to update header with correct duration."), None);
         assert_eq!(progress_entry("Error opening output file rtmp://x"), None);
     }
+}
+
+/// The bitrate of a recording from how it grows: over the last few seconds of the stream's
+/// time (an MP4 in fragments grows in steps, one per keyframe).
+#[derive(Default)]
+struct RecordingRate {
+    /// (stream time in s, file size in bytes), oldest first.
+    samples: VecDeque<(f64, u64)>,
+}
+
+impl RecordingRate {
+    const WINDOW_S: f64 = 6.0;
+
+    /// Adds a sample; the bitrate in kbit/s once there are two far enough apart.
+    fn add(&mut self, time: f64, size: u64) -> Option<f64> {
+        if self.samples.back().is_some_and(|&(t, _)| time <= t) {
+            return None;
+        }
+        self.samples.push_back((time, size));
+        while self.samples.len() > 2 && time - self.samples[1].0 >= Self::WINDOW_S {
+            self.samples.pop_front();
+        }
+        let &(t0, s0) = self.samples.front()?;
+        if time - t0 < 2.0 {
+            return None;
+        }
+        Some(size.saturating_sub(s0) as f64 * 8.0 / 1000.0 / (time - t0))
+    }
+}
+
+/// The tee muxer's outputs: the stream and the recording. ffmpeg reads each one as a
+/// token where `\` escapes and `'…'` quotes, so both are quoted: a Windows path
+/// (`C:\Users\…`) lost its backslashes and became a relative path ffmpeg couldn't open.
+fn tee_outputs(rtmp_target: &str, file: &str) -> String {
+    format!(
+        "[f=flv:onfail=ignore]{}|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{}",
+        tee_quote(rtmp_target),
+        tee_quote(file)
+    )
+}
+
+/// `text` as one literal token for ffmpeg (av_get_token): in single quotes, each `'`
+/// closed, escaped and reopened.
+fn tee_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// Where recordings go when no folder is chosen: `OpenPres` in the user's Videos folder

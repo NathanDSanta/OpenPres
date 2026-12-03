@@ -13,7 +13,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 pub fn routes() -> Router<SharedState> {
     Router::new()
@@ -133,16 +133,17 @@ async fn mjpeg(State(s): State<SharedState>, Query(q): Query<DeviceQuery>) -> Re
     let stream = futures_util::stream::unfold((s, device, session, 0u64), |(s, device, mut session, mut last)| async move {
         loop {
             tokio::time::sleep(Duration::from_millis(30)).await;
-            if session.error().is_some() {
-                // The camera failed: the preview ends (refreshing tries again).
-                return None;
-            }
+            // A camera that fails keeps being tried (capture.rs): the preview waits on the last
+            // picture instead of ending, and goes on when frames come again.
             if session.stopped() {
-                // Restarted, or its format changed: carry on with the new capture (once the
-                // old one has let go of the camera). Before, the picture froze here.
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                session = s.capture.session(&device);
-                last = 0;
+                // Restarted, or its format changed: carry on with the new capture (the manager
+                // starts it once the old one has let go of the camera).
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let next = s.capture.session(&device);
+                if !Arc::ptr_eq(&next, &session) {
+                    session = next;
+                    last = 0;
+                }
                 continue;
             }
             if let Some((seq, jpeg)) = session.frame() {
