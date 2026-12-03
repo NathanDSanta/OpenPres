@@ -272,10 +272,7 @@ impl StreamManager {
         );
         match (rtmp, &recording) {
             (true, Some(file)) => {
-                cmd.args(["-f", "tee"]).arg(format!(
-                    "[f=flv:onfail=ignore]{rtmp_target}|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{}",
-                    file.display()
-                ));
+                cmd.args(["-f", "tee"]).arg(tee_outputs(&rtmp_target, &file.display().to_string()));
             }
             (true, None) => {
                 cmd.args(["-f", "flv"]).arg(&rtmp_target);
@@ -586,12 +583,66 @@ mod tests {
     }
 
     #[test]
+    fn windows_paths_reach_the_tee_muxer_whole() {
+        let arg = super::tee_outputs(
+            "rtmp://a.rtmp.youtube.com/live2/abcd-efgh",
+            r"C:\Users\Ana\Videos\OpenPres\OpenPres 2026-12-03 18-00-00.mp4",
+        );
+        assert_eq!(
+            arg,
+            r"[f=flv:onfail=ignore]'rtmp://a.rtmp.youtube.com/live2/abcd-efgh'|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]'C:\Users\Ana\Videos\OpenPres\OpenPres 2026-12-03 18-00-00.mp4'"
+        );
+        assert_eq!(super::tee_quote("it's"), r"'it'\''s'");
+    }
+
+    /// Streams to one file and records to another through ffmpeg's tee muxer, in a folder
+    /// whose name has every character the tee muxer treats specially.
+    /// `OPENPRES_TEST_FFMPEG=… cargo test --lib stream -- --ignored`
+    #[test]
+    #[ignore]
+    fn the_tee_muxer_writes_to_awkward_folders() {
+        let ffmpeg = std::env::var("OPENPRES_TEST_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+        let base = std::env::temp_dir().join(format!("openpres-tee-{}", std::process::id()));
+        let dir = if cfg!(windows) { base.join("Ana's [videos] a|b") } else { base.join(r"Ana's [videos] a|b\c") };
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("live.flv");
+        let file = dir.join("OpenPres 2026-12-03 18-00-00.mp4");
+        let status = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30", "-t", "1", "-map", "0:v"])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-flags", "+global_header", "-f", "tee"])
+            .arg(super::tee_outputs(&live.display().to_string(), &file.display().to_string()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(std::fs::metadata(&live).unwrap().len() > 0);
+        assert!(std::fs::metadata(&file).unwrap().len() > 0);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
     fn ffmpeg_progress_lines() {
         assert_eq!(progress_entry("speed=1.01x"), Some(("speed", "1.01x")));
         assert_eq!(progress_entry("progress=continue"), Some(("progress", "continue")));
         assert_eq!(progress_entry("[flv @ 0x55] Failed to update header with correct duration."), None);
         assert_eq!(progress_entry("Error opening output file rtmp://x"), None);
     }
+}
+
+/// The tee muxer's outputs: the stream and the recording. ffmpeg reads each one as a
+/// token where `\` escapes and `'…'` quotes, so both are quoted: a Windows path
+/// (`C:\Users\…`) lost its backslashes and became a relative path ffmpeg couldn't open.
+fn tee_outputs(rtmp_target: &str, file: &str) -> String {
+    format!(
+        "[f=flv:onfail=ignore]{}|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{}",
+        tee_quote(rtmp_target),
+        tee_quote(file)
+    )
+}
+
+/// `text` as one literal token for ffmpeg (av_get_token): in single quotes, each `'`
+/// closed, escaped and reopened.
+fn tee_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// Where recordings go when no folder is chosen: `OpenPres` in the user's Videos folder
