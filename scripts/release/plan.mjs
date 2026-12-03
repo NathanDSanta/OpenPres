@@ -2,9 +2,9 @@
 //
 //   node scripts/release/plan.mjs beta     On develop: the next beta, X.Y.Z.A (the A-th since
 //                                          the newest stable X.Y.Z), and whether it's due.
-//   node scripts/release/plan.mjs stable   On main: the stable release just merged. /hotfix
+//   node scripts/release/plan.mjs stable   On main: the stable release just merged. A hotfix
 //                                          (only hotfix/* PRs since the last stable) bumps Z,
-//                                          /release bumps Y, BUMP=major bumps X.
+//                                          a release PR (develop) bumps Y, BUMP=major bumps X.
 //
 // Outputs (for GitHub Actions, or printed): version (empty: nothing to release), name, tag,
 // semver, code (see lib.mjs versionForms), beta, hotfix, count, notes, and for betas: ready

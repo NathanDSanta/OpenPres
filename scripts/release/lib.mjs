@@ -2,7 +2,7 @@
 // OpenPres repository (docs/RELEASING.md).
 //
 // Two kinds of release:
-//   stable  X.Y.Z      from main, only when asked (/release on Telegram bumps Y, /hotfix
+//   stable  X.Y.Z      from main, only when asked (a release pull request bumps Y, a hotfix
 //                      bumps Z, a major release bumps X only when Nathan asks for one)
 //   beta    X.Y.Z.A    from develop, by itself when enough has waited (the rules below):
 //                      the A-th beta since stable X.Y.Z, tagged vX.Y.Z.A-beta
@@ -266,8 +266,8 @@ export function versionForms(version) {
 
 /**
  * A stable release's bump: a hotfix (only hotfix/* pull requests since the last stable) bumps
- * Z; anything else (/release brought develop in) bumps Y. A major release is asked for
- * explicitly (BUMP=major).
+ * Z; anything else (a release pull request brought develop in) bumps Y. A major release is
+ * asked for explicitly (BUMP=major).
  */
 export function stableBump(list, asked = "") {
   if (asked === "major") return "major";
