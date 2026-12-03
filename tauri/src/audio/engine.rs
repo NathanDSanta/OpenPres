@@ -206,7 +206,7 @@ fn engine_thread(rx: mpsc::Receiver<Command>, graph: Arc<Graph>, status: Arc<Mut
                     host: host.id().name().to_string(),
                     ..Default::default()
                 };
-                build_all(&host, &config, &graph, &mut streams, &mut node_ids, &mut new_status, &status);
+                build_all(&config, &graph, &mut streams, &mut node_ids, &mut new_status, &status);
                 *status.lock().unwrap() = new_status;
             }
         }
@@ -215,7 +215,6 @@ fn engine_thread(rx: mpsc::Receiver<Command>, graph: Arc<Graph>, status: Arc<Mut
 }
 
 fn build_all(
-    host: &cpal::Host,
     config: &AudioConfig,
     graph: &Arc<Graph>,
     streams: &mut Vec<cpal::Stream>,
@@ -249,7 +248,9 @@ fn build_all(
                 status.input_errors.insert(*n, message.clone());
             }
         };
-        let Some(device) = find_device(host, &device_id, true) else {
+        // Each device through a host of its own: on PulseAudio a second stream on one
+        // connection fails ("Invalid argument"), so only the first device used to open.
+        let Some(device) = find_device(&self::host(), &device_id, true) else {
             fail(status, "input device not found (unplugged?)".into());
             continue;
         };
@@ -303,7 +304,7 @@ fn build_all(
                 status.output_errors.insert(*n, message.clone());
             }
         };
-        let Some(device) = find_device(host, &device_id, false) else {
+        let Some(device) = find_device(&self::host(), &device_id, false) else {
             fail(status, "output device not found (unplugged?)".into());
             continue;
         };
@@ -494,4 +495,32 @@ where
         .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::config::BusConfig;
+    use std::time::Duration;
+
+    /// Needs PulseAudio with two null sinks, PA_A and REC_B (`pulseaudio -D -n
+    /// --load=module-native-protocol-unix --load="module-null-sink sink_name=pa_a
+    /// sink_properties=device.description=PA_A rate=48000"`, the same for rec_b), then
+    /// `cargo test --lib audio::engine -- --ignored`.
+    #[test]
+    #[ignore]
+    fn every_device_a_bus_uses_opens() {
+        let id = |name: &str| host().output_devices().unwrap().find(|d| device_name(d).as_deref() == Some(name)).and_then(|d| device_id(&d)).unwrap();
+        let tap = |device: String| DeviceTap { device_id: device, mode: ChannelMode::Stereo, channels: vec![0, 1] };
+        let mut config = AudioConfig { buses: (1..=2).map(|_| serde_json::from_str::<BusConfig>("{}").unwrap()).collect() };
+        config.buses[0].outputs = vec![tap(id("PA_A"))];
+        config.buses[1].outputs = vec![tap(id("REC_B"))];
+        let engine = AudioEngine::start();
+        engine.apply(&config, true);
+        std::thread::sleep(Duration::from_millis(500));
+        let status = engine.status();
+        assert!(status.output_errors.is_empty(), "{status:?}");
+        assert_eq!(status.open_devices.len(), 2, "{status:?}");
+        engine.shutdown();
+    }
 }
