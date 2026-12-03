@@ -61,6 +61,10 @@ pub struct Params {
     pub constant: bool,
     /// x264 speed preset.
     pub preset: String,
+    /// With a constant bitrate, fill what the encoder doesn't need with filler data, so
+    /// still slides go out at the bitrate asked for (YouTube warns about a low bitrate
+    /// otherwise). x264 always does it; see [`filler`] for the graphics cards.
+    pub filler: bool,
 }
 
 /// Options before the input (devices).
@@ -94,6 +98,9 @@ pub fn video_args(encoder: Encoder, p: &Params) -> Vec<String> {
             let mut a = s(&["-vf", "format=yuv420p", "-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-profile:v", "high", "-bf", "2"]);
             if p.constant {
                 a.extend(s(&["-rc", "cbr", "-b:v", &rate, "-maxrate", &rate, "-bufsize", &rate]));
+                if p.filler {
+                    a.extend(s(&["-cbr_padding", "1"]));
+                }
             } else {
                 a.extend(s(&["-rc", "vbr", "-b:v", &rate, "-maxrate", &rate, "-bufsize", &k(p.kbps * 2)]));
             }
@@ -103,11 +110,19 @@ pub fn video_args(encoder: Encoder, p: &Params) -> Vec<String> {
             // Quick Sync uses constant bitrate when the maximum equals the target.
             let mut a = s(&["-vf", "format=nv12", "-c:v", "h264_qsv", "-preset", "veryfast", "-profile:v", "high", "-b:v", &rate, "-maxrate", &rate]);
             a.extend(s(&["-bufsize", &if p.constant { rate.clone() } else { k(p.kbps * 2) }]));
+            if p.constant && p.filler {
+                // Strict HRD conformance: Quick Sync then pads a constant bitrate.
+                a.extend(s(&["-strict:v", "1"]));
+            }
             a
         }
         Encoder::Amf => {
             let rc = if p.constant { "cbr" } else { "vbr_peak" };
-            s(&["-vf", "format=nv12", "-c:v", "h264_amf", "-usage", "transcoding", "-quality", "speed", "-profile:v", "high", "-rc", rc, "-b:v", &rate, "-maxrate", &rate, "-bufsize", &rate])
+            let mut a = s(&["-vf", "format=nv12", "-c:v", "h264_amf", "-usage", "transcoding", "-quality", "speed", "-profile:v", "high", "-rc", rc, "-b:v", &rate, "-maxrate", &rate, "-bufsize", &rate]);
+            if p.constant && p.filler {
+                a.extend(s(&["-enforce_hrd", "1", "-filler_data", "1"]));
+            }
+            a
         }
         Encoder::VideoToolbox => s(&["-vf", "format=nv12", "-c:v", "h264_videotoolbox", "-realtime", "1", "-allow_sw", "0", "-profile:v", "high", "-b:v", &rate]),
         Encoder::Vaapi => {
@@ -127,9 +142,36 @@ fn ffmpeg_command(ffmpeg: &str) -> Command {
     cmd
 }
 
-/// Encodes a second of black with `encoder` exactly as the stream would.
+/// Whether `encoder` works with this ffmpeg: tried with filler data first, then without
+/// (an older ffmpeg or graphics card that can't pad still streams). Remembers which.
 fn works(ffmpeg: &str, encoder: Encoder) -> bool {
-    let params = Params { fps: 30, kbps: 2500, constant: true, preset: "veryfast".into() };
+    for filler in [true, false] {
+        if encodes(ffmpeg, encoder, filler) {
+            FILLER.lock().unwrap().get_or_insert_with(HashMap::new).insert((ffmpeg.to_string(), encoder), filler);
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the stream pads `encoder`'s constant bitrate with filler data (as found when
+/// the encoders were tried).
+pub fn filler(ffmpeg: &str, encoder: Encoder) -> bool {
+    let key = (ffmpeg.to_string(), encoder);
+    let known = |key: &(String, Encoder)| FILLER.lock().unwrap().as_ref().and_then(|m| m.get(key).copied());
+    if let Some(f) = known(&key) {
+        return f;
+    }
+    available(ffmpeg);
+    known(&key).unwrap_or(false)
+}
+
+/// Encoders that pad with filler data, per ffmpeg (filled in by [`works`]).
+static FILLER: Mutex<Option<HashMap<(String, Encoder), bool>>> = Mutex::new(None);
+
+/// Encodes a second of black with `encoder` exactly as the stream would.
+fn encodes(ffmpeg: &str, encoder: Encoder, filler: bool) -> bool {
+    let params = Params { fps: 30, kbps: 2500, constant: true, preset: "veryfast".into(), filler };
     let mut cmd = ffmpeg_command(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"])
         .args(input_args(encoder))
@@ -177,7 +219,7 @@ mod tests {
     use super::*;
 
     fn params() -> Params {
-        Params { fps: 30, kbps: 6800, constant: true, preset: "veryfast".into() }
+        Params { fps: 30, kbps: 6800, constant: true, preset: "veryfast".into(), filler: true }
     }
 
     #[test]
@@ -199,12 +241,28 @@ mod tests {
         assert!(video_args(Encoder::Nvenc, &params()).windows(2).any(|w| w[0] == "-rc" && w[1] == "cbr"));
     }
 
+    #[test]
+    fn graphics_cards_pad_a_constant_bitrate() {
+        let has = |e: Encoder, p: &Params, pair: [&str; 2]| video_args(e, p).windows(2).any(|w| w[0] == pair[0] && w[1] == pair[1]);
+        let p = params();
+        assert!(has(Encoder::Nvenc, &p, ["-cbr_padding", "1"]));
+        assert!(has(Encoder::Amf, &p, ["-filler_data", "1"]) && has(Encoder::Amf, &p, ["-enforce_hrd", "1"]));
+        assert!(has(Encoder::Qsv, &p, ["-strict:v", "1"]));
+        // Not when recording, nor when this ffmpeg or card can't.
+        for p in [Params { constant: false, ..params() }, Params { filler: false, ..params() }] {
+            assert!(!has(Encoder::Nvenc, &p, ["-cbr_padding", "1"]));
+            assert!(!has(Encoder::Amf, &p, ["-filler_data", "1"]));
+            assert!(!has(Encoder::Qsv, &p, ["-strict:v", "1"]));
+        }
+    }
+
     /// `OPENPRES_TEST_FFMPEG=… cargo test --lib encoders -- --ignored`
     #[test]
     #[ignore]
     fn x264_always_works() {
         let ffmpeg = std::env::var("OPENPRES_TEST_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
         assert!(works(&ffmpeg, Encoder::X264));
+        assert!(filler(&ffmpeg, Encoder::X264));
         // Without a graphics card here, Automatic ends up on x264.
         println!("{:?}", available(&ffmpeg));
         assert_eq!(resolve(&ffmpeg, Encoder::Auto), Encoder::X264);
