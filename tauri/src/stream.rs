@@ -253,7 +253,13 @@ impl StreamManager {
         };
 
         let channels: u8 = if settings.mono { 1 } else { 2 };
-        let params = encoders::Params { fps: settings.fps, kbps: settings.video_kbps, constant: rtmp, preset: settings.x264_preset.clone() };
+        let params = encoders::Params {
+            fps: settings.fps,
+            kbps: settings.video_kbps,
+            constant: rtmp,
+            preset: settings.x264_preset.clone(),
+            filler: rtmp && encoders::filler(ffmpeg, encoder),
+        };
         let mut cmd = Command::new(ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "warning", "-nostats", "-stats_period", "1", "-progress", "pipe:2"])
             .args(encoders::input_args(encoder))
