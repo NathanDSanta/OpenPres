@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, readiness, rulesFromEnv, stableBump, versionForms } from "./lib.mjs";
+import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, pullRequestBump, readiness, rulesFromEnv, stableBump, versionForms } from "./lib.mjs";
 
 test("titles", () => {
   assert.deepEqual(parseTitle("feat(stream)!: New thing"), { type: "feat", scope: "stream", breaking: true, text: "New thing" });
@@ -148,7 +148,7 @@ test("a version in every form", () => {
   assert.throws(() => versionForms("0.7"));
 });
 
-test("stable releases: /release bumps Y, /hotfix bumps Z, major only when asked", () => {
+test("stable releases: a release bumps Y, a hotfix bumps Z, major only when asked", () => {
   const hotfix = { branch: "hotfix/crash", type: "fix" };
   const feature = { branch: "feature/x", type: "feat" };
   const docs = { branch: "docs/y", type: "docs" };
@@ -162,7 +162,18 @@ test("stable releases: /release bumps Y, /hotfix bumps Z, major only when asked"
   assert.equal(bumped("0.7.3", "major"), "1.0.0");
 });
 
-test("plan.mjs through betas, /release and /hotfix", () => {
+test("a pull request into main knows the version it will release", () => {
+  const feature = { branch: "feature/x", type: "feat" };
+  // A release pull request: develop's changes are in the list.
+  assert.equal(pullRequestBump([feature], "develop"), "minor");
+  assert.equal(pullRequestBump([], "develop"), null);
+  // A hotfix: itself (not merged yet, so not in the list).
+  assert.equal(pullRequestBump([], "hotfix/crash"), "patch");
+  assert.equal(pullRequestBump([feature], "hotfix/crash"), "minor");
+  assert.equal(pullRequestBump([], "hotfix/crash", "major"), "major");
+});
+
+test("plan.mjs through betas, a release and a hotfix", () => {
   const dir = mkdtempSync(join(tmpdir(), "plan-"));
   const plan = join(process.cwd(), "scripts/release/plan.mjs");
   const g = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -199,7 +210,7 @@ test("plan.mjs through betas, /release and /hotfix", () => {
     tag(p.tag);
     assert.equal(run("beta").version, "", "nothing new since the last beta");
 
-    // /release: develop into main bumps Y.
+    // A release: develop into main bumps Y.
     g("checkout", "-q", "main");
     g("merge", "-q", "--no-ff", "develop", "-m", "Merge pull request #90 from o/develop", "-m", "Release v0.7.0");
     p = run("stable");
@@ -214,7 +225,7 @@ test("plan.mjs through betas, /release and /hotfix", () => {
     assert.equal(p.version, "0.7.0.1");
     tag(p.tag);
 
-    // /hotfix: a hotfix PR into main bumps Z.
+    // A hotfix: a hotfix PR into main bumps Z.
     pr("hotfix/crash", "fix: crash", "main");
     p = run("stable");
     assert.deepEqual([p.version, p.hotfix], ["0.7.1", "true"]);
