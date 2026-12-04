@@ -275,6 +275,16 @@ export function stableBump(list, asked = "") {
   return list.every((c) => c.branch?.startsWith("hotfix/")) ? "patch" : "minor";
 }
 
+/**
+ * What a pull request into main will release once merged: the pull requests since the last
+ * stable (`list`) and this one, from `branch` (a release pull request from develop adds
+ * nothing of its own: its changes are in `list`).
+ */
+export function pullRequestBump(list, branch, asked = "") {
+  const own = branch && branch !== "develop" && branch !== "main" ? [{ branch }] : [];
+  return stableBump([...list, ...own], asked);
+}
+
 /** The newest release tag (vX.Y.Z) reachable from `ref`, or the newest overall. */
 export function lastTag(ref) {
   const tags = git("tag", "--list", "v*.*.*", "--sort=-v:refname", ...(ref ? ["--merged", ref] : [])).split("\n").filter(Boolean);

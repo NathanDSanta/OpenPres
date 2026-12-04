@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, readiness, rulesFromEnv, stableBump, versionForms } from "./lib.mjs";
+import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, pullRequestBump, readiness, rulesFromEnv, stableBump, versionForms } from "./lib.mjs";
 
 test("titles", () => {
   assert.deepEqual(parseTitle("feat(stream)!: New thing"), { type: "feat", scope: "stream", breaking: true, text: "New thing" });
@@ -160,6 +160,17 @@ test("stable releases: a release bumps Y, a hotfix bumps Z, major only when aske
   assert.equal(bumped("0.7.3", "minor"), "0.8.0");
   assert.equal(bumped("0.7.3", "patch"), "0.7.4");
   assert.equal(bumped("0.7.3", "major"), "1.0.0");
+});
+
+test("a pull request into main knows the version it will release", () => {
+  const feature = { branch: "feature/x", type: "feat" };
+  // A release pull request: develop's changes are in the list.
+  assert.equal(pullRequestBump([feature], "develop"), "minor");
+  assert.equal(pullRequestBump([], "develop"), null);
+  // A hotfix: itself (not merged yet, so not in the list).
+  assert.equal(pullRequestBump([], "hotfix/crash"), "patch");
+  assert.equal(pullRequestBump([feature], "hotfix/crash"), "minor");
+  assert.equal(pullRequestBump([], "hotfix/crash", "major"), "major");
 });
 
 test("plan.mjs through betas, a release and a hotfix", () => {
