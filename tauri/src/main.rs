@@ -126,7 +126,9 @@ fn main() {
 /// on a computer chosen not to be a server, the Manager's download page.
 fn open_openpres() {
     if let Some(manager) = extras::manager_program() {
-        if std::process::Command::new(&manager).spawn().is_ok() {
+        let mut cmd = std::process::Command::new(&manager);
+        openpres_lib::tools::no_window(&mut cmd);
+        if cmd.spawn().is_ok() {
             return;
         }
     }

@@ -182,8 +182,10 @@ jobs:
           # Left out of the AppImage, so the user's own are used: the Wayland libraries (an
           # older copy breaks next to a newer system's graphics drivers), p11-kit (finds the
           # system's certificates where that system keeps them) and the video-acceleration
-          # libraries (must match the system's drivers). Every Linux desktop has them.
-          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*;libp11-kit.so*;libva.so*;libva-*.so*;libvdpau.so*"
+          # libraries (must match the system's drivers). Also readline and ncurses (only two
+          # GStreamer plugins use them): the system's bash can't run with the older ones. Every
+          # Linux desktop has them.
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*;libp11-kit.so*;libva.so*;libva-*.so*;libvdpau.so*;libreadline.so*;libncurses*.so*;libtinfo.so*"
         run: |
           args=(build --target "${{ matrix.target }}")
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
@@ -207,7 +209,7 @@ jobs:
           rm -rf /tmp/appimage && mkdir /tmp/appimage && cd /tmp/appimage
           "$OLDPWD/$image" --appimage-extract >/dev/null
           bundled=$(ls squashfs-root/usr/lib)
-          found=$(echo "$bundled" | grep -E '^(libwayland-|libp11-kit\.so|libva\.so|libva-|libvdpau\.so)' || true)
+          found=$(echo "$bundled" | grep -E '^(libwayland-|libp11-kit\.so|libva\.so|libva-|libvdpau\.so|libreadline\.so|libncurses|libtinfo\.so)' || true)
           if [ -n "$found" ]; then
             echo "::error::Bundled although they must come from the user's system: $found"
             exit 1

@@ -108,7 +108,9 @@ fn install_location(reg_output: &str) -> Option<PathBuf> {
 pub fn open_manager(port: u16) {
     if let Some(program) = manager_program() {
         tracing::info!("opening the Manager: {}", program.display());
-        match std::process::Command::new(&program).spawn() {
+        let mut cmd = std::process::Command::new(&program);
+        crate::tools::no_window(&mut cmd);
+        match cmd.spawn() {
             Ok(_) => return,
             Err(e) => tracing::warn!("could not open the Manager ({}): {e}", program.display()),
         }
