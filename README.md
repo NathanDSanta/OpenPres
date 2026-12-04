@@ -97,7 +97,9 @@ for each computer, named `OpenPres-<version>-<system>-<processor>`:
 | Linux, 64-bit PC | `…-Linux-x64.AppImage` (any distribution), `.deb` (Debian, Ubuntu, Mint) or `.rpm` (Fedora, openSUSE) |
 | Linux on ARM (e.g. Raspberry Pi 5) | `…-Linux-ARM64.AppImage`, `.deb` or `.rpm` |
 
-Every release also has `SHA256SUMS.txt` with the checksum of each file. The Manager, the
+The AppImage runs on distributions from 2022 on (glibc 2.35 or newer: Ubuntu 22.04, Debian 12,
+Fedora 36, Arch and the ones built on it). Every release also has `SHA256SUMS.txt` with the
+checksum of each file. The Manager, the
 plugin and the apps are in their repositories' releases.
 
 The installers aren't code-signed yet: Windows may show a SmartScreen warning (**More info →
