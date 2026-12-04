@@ -212,7 +212,8 @@ jobs:
             echo "::error::Bundled although they must come from the user's system: $found"
             exit 1
           fi
-          glibc=$(find squashfs-root -type f \( -name '*.so*' -o -perm -u+x \) -exec objdump -T {} + 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          # (objdump fails on the scripts among them: that's fine.)
+          glibc=$( { find squashfs-root -type f \( -name '*.so*' -o -perm -u+x \) -exec objdump -T {} + 2>/dev/null || true; } | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
           echo "The AppImage bundles $(echo "$bundled" | wc -l) libraries and needs $glibc or newer." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Name the files
