@@ -1,0 +1,63 @@
+# Writes the version a pull request into main will release into the repository's files, as a
+# commit "chore: version X.Y.Z" on its branch (scripts/release/plan.mjs pr, set-version.mjs).
+# So main's files say the version of the release built from them, for anyone who builds from
+# source. A push made with the workflow's own token starts no workflows, so its commit doesn't
+# bring this back.
+name: Version
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: version-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: The release's version in the files
+    # Only a branch of this repository can take the commit.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+
+      - name: The newest main and its tags
+        run: git fetch --tags origin '+refs/heads/main:refs/remotes/origin/main'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - name: The version merging it will release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BRANCH: ${{ github.head_ref }}
+          MAIN_REF: origin/main
+        run: node scripts/release/plan.mjs pr
+
+      - name: Into the files
+        if: steps.plan.outputs.version != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          node scripts/release/set-version.mjs "$VERSION"
+          if git diff --quiet; then
+            echo "The files already say $VERSION."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "chore: version $VERSION"
+          git push origin "HEAD:$BRANCH"
+          echo "The files now say $VERSION." >> "$GITHUB_STEP_SUMMARY"
