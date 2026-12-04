@@ -102,6 +102,8 @@ impl OutputHost for TauriOutputs {
 }
 
 fn main() {
+    // Before any thread or window: settings WebKitGTK needs with NVIDIA's driver on Linux.
+    openpres_lib::linux_graphics::apply();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--install-extras") {
         logging::init(Role::Server);
