@@ -13,6 +13,7 @@ pub mod events;
 pub mod extras;
 pub mod groups;
 pub mod layers;
+pub mod linux_graphics;
 pub mod live;
 pub mod logging;
 pub mod macros;

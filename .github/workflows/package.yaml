@@ -178,6 +178,12 @@ jobs:
           fi
 
       - name: Build
+        env:
+          # Left out of the AppImage, so the user's own are used: the Wayland libraries (an
+          # older copy breaks next to a newer system's graphics drivers), p11-kit (finds the
+          # system's certificates where that system keeps them) and the video-acceleration
+          # libraries (must match the system's drivers). Every Linux desktop has them.
+          LINUXDEPLOY_EXCLUDED_LIBRARIES: "libwayland-*;libp11-kit.so*;libva.so*;libva-*.so*;libvdpau.so*"
         run: |
           args=(build --target "${{ matrix.target }}")
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
@@ -191,6 +197,24 @@ jobs:
             args+=(--bundles deb,appimage)
           fi
           npm run tauri -- "${args[@]}"
+
+      # Checks what went into the AppImage: none of the libraries above, and no newer glibc than
+      # the build system's (Ubuntu 22.04: glibc 2.35, so it runs on 2022's distributions on).
+      - name: Check the AppImage
+        if: runner.os == 'Linux'
+        run: |
+          image=$(ls tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage | head -1)
+          rm -rf /tmp/appimage && mkdir /tmp/appimage && cd /tmp/appimage
+          "$OLDPWD/$image" --appimage-extract >/dev/null
+          bundled=$(ls squashfs-root/usr/lib)
+          found=$(echo "$bundled" | grep -E '^(libwayland-|libp11-kit\.so|libva\.so|libva-|libvdpau\.so)' || true)
+          if [ -n "$found" ]; then
+            echo "::error::Bundled although they must come from the user's system: $found"
+            exit 1
+          fi
+          # (objdump fails on the scripts among them: that's fine.)
+          glibc=$( { find squashfs-root -type f \( -name '*.so*' -o -perm -u+x \) -exec objdump -T {} + 2>/dev/null || true; } | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)
+          echo "The AppImage bundles $(echo "$bundled" | wc -l) libraries and needs $glibc or newer." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Name the files
         run: node .release-tools/scripts/release/assets.mjs collect "${{ matrix.id }}" "$NAME_VERSION" release-files
