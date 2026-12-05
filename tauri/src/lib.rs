@@ -164,6 +164,7 @@ pub fn build_app(
 pub fn spawn_background(state: SharedState) {
     macros::spawn_triggers(state.clone());
     live_text::spawn(state.clone());
+    live_text::youtube::spawn(state.clone());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         loop {

@@ -42,6 +42,14 @@ fn settings_json(settings: &StreamSettings) -> Value {
     } else {
         "•".repeat(key.len())
     });
+    // The captions URL holds the stream key too: only where it goes shows.
+    let captions = &settings.captions_url;
+    v["captions_url_set"] = json!(!captions.is_empty());
+    v["captions_url"] = json!(match captions.split_once('?') {
+        Some((base, _)) => format!("{base}?••••"),
+        None if captions.is_empty() => String::new(),
+        None => "••••".to_string(),
+    });
     v
 }
 
@@ -56,12 +64,19 @@ async fn put_settings(State(s): State<SharedState>, Json(mut body): Json<StreamS
     if body.stream_key.contains('•') {
         body.stream_key = doc.value.stream_key.clone();
     }
+    if body.captions_url.contains('•') {
+        body.captions_url = doc.value.captions_url.clone();
+    }
+    body.captions_url = body.captions_url.trim().to_string();
     doc.replace(body)?;
     Ok(Json(settings_json(&doc.value)))
 }
 
-async fn status(State(s): State<SharedState>) -> Json<StreamStatus> {
-    Json(s.stream.status())
+/// What the stream is doing, and the captions sent to YouTube (`captions`).
+async fn status(State(s): State<SharedState>) -> Json<Value> {
+    let mut v = json!(s.stream.status());
+    v["captions"] = json!(s.live_text.youtube.status());
+    Json(v)
 }
 
 async fn start(State(s): State<SharedState>) -> Result<Json<StreamStatus>, AppError> {

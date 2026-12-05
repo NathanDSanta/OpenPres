@@ -49,6 +49,21 @@ recognition (`live_text/`), in the cloud: the phones only receive text.
 - **Lines:** a line ends when the interpreter pauses (or at the end of a long sentence). Each
   channel keeps its last 50 lines while the server runs; nothing is saved.
 
+## Captions on YouTube
+
+A channel's live text can go to YouTube as closed captions while the stream is sent
+(`live_text/youtube.rs`). YouTube takes one caption track per stream, over HTTP POST.
+
+1. **YouTube Studio:** the stream's Settings, Closed captions on, "HTTP POST"; copy the captions
+   ingestion URL. A broadcast delay of 30 or 60 seconds (Advanced) lines the captions up.
+2. **Stream page:** paste the URL and choose the channel (stream settings `captions_url`,
+   `captions_track`; the URL holds the stream key, so managers see it masked).
+3. While the stream is sent, each finished line goes as a `text/plain` POST to the URL with
+   `&seq=1`, `&seq=2`…: a timestamp line (UTC, `2026-12-06T11:02:13.250`) then the text, long
+   lines cut into pieces of up to 84 characters timed across the line. YouTube refuses
+   timestamps more than about a minute off, so the computer's clock must be right.
+   `GET /api/stream/status` says how many were sent (`captions.sent`) or the problem.
+
 ## For phones (no login)
 
 While remote access is on, anyone on the network can do these things, and nothing else:

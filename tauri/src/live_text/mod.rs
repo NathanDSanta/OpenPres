@@ -7,10 +7,11 @@
 //! (config.rs, admin only) and a vocabulary in the channel's language (vocabulary.rs). The engine
 //! answers with words as they are recognised: final ones, which never change, and the newest
 //! ones, which still may. Each channel keeps its last lines (a transcript), and every change goes
-//! to whoever follows it: phones, the server's windows and managers.
+//! to whoever follows it: phones, the server's windows, managers and YouTube's captions.
 
 pub mod soniox;
 pub mod vocabulary;
+pub mod youtube;
 
 use crate::{audio::listen::Format, config::Power, state::SharedState, translation::TranslationSettings};
 use serde::Serialize;
@@ -138,12 +139,14 @@ pub struct LiveText {
     transcripts: Mutex<HashMap<String, Transcript>>,
     states: Mutex<HashMap<String, TextState>>,
     changes: broadcast::Sender<Snapshot>,
+    /// A channel's text as YouTube's closed captions (youtube.rs).
+    pub youtube: youtube::YoutubeCaptions,
 }
 
 impl Default for LiveText {
     fn default() -> Self {
         let (changes, _) = broadcast::channel(256);
-        Self { transcripts: Mutex::new(HashMap::new()), states: Mutex::new(HashMap::new()), changes }
+        Self { transcripts: Mutex::new(HashMap::new()), states: Mutex::new(HashMap::new()), changes, youtube: Default::default() }
     }
 }
 
