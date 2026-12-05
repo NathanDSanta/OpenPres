@@ -66,6 +66,10 @@ pub struct AppConfig {
     /// ffmpeg executable used for streaming/recording and as fallback audio decoder.
     #[serde(default = "default_ffmpeg")]
     pub ffmpeg_path: String,
+    /// The church's Soniox API key, for the live text of translation channels (live_text).
+    /// The church pays Soniox directly. Admin only; managers see it masked.
+    #[serde(default)]
+    pub speech_key: String,
 }
 
 /// What the server is doing.

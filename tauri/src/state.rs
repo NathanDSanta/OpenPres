@@ -54,6 +54,8 @@ pub struct AppState {
     pub macros: RwLock<JsonDoc<crate::macros::MacrosFile>>,
     /// Language tracks phones listen to (translation.json).
     pub translation: crate::translation::Translation,
+    /// What's said on the channels with live text, as it's written (live_text).
+    pub live_text: crate::live_text::LiveText,
     /// Macros running now and what they did lately (macro_runs.json).
     pub macro_runs: crate::macros::MacroRuns,
     /// The old single home page; the starting point for every mode's default dashboard.
