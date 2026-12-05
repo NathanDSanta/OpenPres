@@ -57,6 +57,12 @@ pub struct StreamSettings {
     /// The broadcast on YouTube (a video, live or channel /live link), for the preview of
     /// what viewers get. Only played in the preview; nothing is sent to YouTube with it.
     pub youtube_url: String,
+    /// Closed captions for YouTube while the stream is sent: the stream's captions ingestion
+    /// URL (YouTube Studio, the stream's settings, Closed captions: HTTP POST) and the
+    /// translation channel whose live text goes (live_text::youtube). Empty: none. Managers
+    /// see the URL masked: it holds the stream key.
+    pub captions_url: String,
+    pub captions_track: String,
 }
 
 impl Default for StreamSettings {
@@ -78,6 +84,8 @@ impl Default for StreamSettings {
             x264_preset: "veryfast".into(),
             encoder: Encoder::Auto,
             youtube_url: String::new(),
+            captions_url: String::new(),
+            captions_track: String::new(),
         }
     }
 }
@@ -102,6 +110,10 @@ impl StreamSettings {
         let presets = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium"];
         if !presets.contains(&self.x264_preset.as_str()) {
             return Err(AppError::BadRequest("unknown x264 preset".into()));
+        }
+        let url = self.captions_url.trim();
+        if !url.is_empty() && (!(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 1000 || url.contains(char::is_whitespace)) {
+            return Err(AppError::BadRequest("that isn't a captions ingestion URL (YouTube Studio gives one starting with http://)".into()));
         }
         Ok(())
     }

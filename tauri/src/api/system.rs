@@ -70,8 +70,21 @@ async fn config_json(s: &SharedState) -> Value {
         "server_name": c.server_name,
         "display_name": c.display_name(),
         "ffmpeg_path": c.ffmpeg_path,
+        "speech_key_set": !c.speech_key.is_empty(),
+        "speech_key": masked(&c.speech_key),
         "version": env!("CARGO_PKG_VERSION"),
     })
+}
+
+/// A key as managers see it: dots and its last four characters.
+fn masked(key: &str) -> String {
+    let n = key.chars().count();
+    let shown: String = key.chars().skip(n.saturating_sub(4)).collect();
+    if n > 4 {
+        format!("{}{shown}", "•".repeat(n - 4))
+    } else {
+        "•".repeat(n)
+    }
 }
 
 async fn get_config(State(s): State<SharedState>) -> Json<Value> {
@@ -82,9 +95,11 @@ async fn get_config(State(s): State<SharedState>) -> Json<Value> {
 struct ConfigUpdate {
     api_port: Option<u16>,
     ffmpeg_path: Option<String>,
+    speech_key: Option<String>,
 }
 
-/// Body: {"api_port": 9000, "ffmpeg_path": "ffmpeg"} (both optional).
+/// Body: {"api_port": 9000, "ffmpeg_path": "ffmpeg", "speech_key": "…"} (all optional; a
+/// `speech_key` that is still the masked one keeps the key).
 /// The response is still sent from the old port; later requests go to the new one.
 async fn put_config(
     State(s): State<SharedState>,
@@ -106,6 +121,13 @@ async fn put_config(
     if let Some(path) = body.ffmpeg_path {
         let path = path.trim();
         s.config.write().await.ffmpeg_path = if path.is_empty() { "ffmpeg".into() } else { path.to_string() };
+    }
+    if let Some(key) = body.speech_key.filter(|k| !k.contains('•')) {
+        let key = key.trim();
+        if key.len() > 200 || key.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(AppError::BadRequest("that isn't a Soniox API key".into()));
+        }
+        s.config.write().await.speech_key = key.to_string();
     }
     s.config.read().await.save()?;
     Ok(Json(config_json(&s).await))
@@ -535,4 +557,16 @@ async fn put_templates(
     body.tidy();
     s.templates.write().await.replace(body.clone())?;
     Ok(Json(body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::masked;
+
+    #[test]
+    fn keys_are_masked() {
+        assert_eq!(masked(""), "");
+        assert_eq!(masked("abc"), "•••");
+        assert_eq!(masked("abcdefgh"), "••••efgh");
+    }
 }

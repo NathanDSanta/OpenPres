@@ -1,9 +1,9 @@
 # Publishes a release (docs/RELEASING.md). The same in every OpenPres repository; only the
 # build job is this repository's own: the server for every computer (package.yaml), with the
 # Manager's web build inside, signed update bundles, latest.json and the beta feed.
-#   stable  X.Y.Z when main gets something: /release on Telegram (develop into main, Y+1) or
-#           /hotfix (a hotfix pull request, Z+1). After a hotfix, main goes back into develop
-#           and a beta follows straight away, so betas have the fix too.
+#   stable  X.Y.Z when main gets something: a release pull request (develop into main, Y+1)
+#           or a hotfix pull request (Z+1). After a hotfix, main goes back into develop and a
+#           beta follows straight away, so betas have the fix too.
 #   beta    X.Y.Z.A from develop, when beta.yaml says it's time (a pre-release on GitHub).
 # A major release (X+1): run this workflow by hand on main with "major", only when Nathan asks.
 name: Release

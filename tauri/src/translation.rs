@@ -1,15 +1,16 @@
 //! Translation: channels that phones listen to (the OpenPres Translation app).
 //!
 //! The admin adds a channel per interpreter (any number, up to 16; each has a name phones
-//! show and, optionally, a language), and each gets its sound one of two ways:
+//! show and, optionally, a language), and each gets its sound one of three ways:
 //! - **manual**: someone interprets live into a microphone plugged into this computer. That
 //!   input goes to a bus like any other (Audio page), and the track plays the bus.
+//! - **hybrid**: the same, and the computer also writes what the interpreter says (speech
+//!   recognition, live_text): phones read it, and screens show it in a Live text element.
 //! - **automatic**: the computer translates another bus by itself (speech recognition, machine
 //!   translation and a voice). Not available yet: the track says so and plays nothing.
 //!
 //! Phones hear a track's bus through the shared bus feeds (audio::listen), at 24 kHz mono by
-//! default. What a track carries is meant to grow: today its sound; later captions from the
-//! automatic mode, for the phones and the screens (`Track::captions`).
+//! default.
 
 use crate::{audio::BUSES, error::AppError, storage::JsonDoc};
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,8 @@ pub enum Mode {
     /// An interpreter speaks into a microphone on `bus`.
     #[default]
     Manual,
+    /// As manual, and what the interpreter says is written as they speak (live text).
+    Hybrid,
     /// Made by the computer from `source_bus`. Not available yet.
     Automatic,
 }
@@ -102,7 +105,7 @@ pub struct Track {
     pub on: bool,
     #[serde(default)]
     pub mode: Mode,
-    /// Manual: the bus the interpreter's microphone goes to (1-16).
+    /// Manual and hybrid: the bus the interpreter's microphone goes to (1-16).
     #[serde(default)]
     pub bus: Option<u8>,
     /// Automatic: the bus to translate, usually the preacher's microphone (1-16). Kept while
@@ -123,14 +126,22 @@ impl Track {
             return Err("off".into());
         }
         match self.mode {
-            Mode::Manual => self.bus.ok_or_else(|| "no interpreter's bus chosen".into()),
+            Mode::Manual | Mode::Hybrid => self.bus.ok_or_else(|| "no interpreter's bus chosen".into()),
             Mode::Automatic => Err("automatic translation isn't available yet".into()),
         }
     }
 
-    /// Whether phones get captions (text) too. Only the automatic mode will make them.
+    /// Whether the channel carries text (live text) besides its sound.
     pub fn captions(&self) -> bool {
-        false
+        self.mode == Mode::Hybrid
+    }
+
+    /// The bus whose speech is written now, or why nothing is.
+    pub fn text_source(&self) -> Result<u8, String> {
+        if !self.captions() {
+            return Err("this channel has no live text".into());
+        }
+        self.sound()
     }
 }
 
@@ -168,15 +179,23 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+/// The most words of its own a church can add to the speech engine's vocabulary.
+pub const MAX_WORDS: usize = 300;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranslationSettings {
     /// The channels, in the order phones list them.
     pub tracks: Vec<Track>,
+    /// Words the speech engine should expect besides the built-in Bible and church vocabulary
+    /// (live_text::vocabulary): pastors' names, the church's, places. (The engine's key is a
+    /// general setting, for the admin: config.rs.)
+    #[serde(default)]
+    pub words: Vec<String>,
 }
 
 impl Default for TranslationSettings {
     fn default() -> Self {
-        Self { tracks: vec![Track::new("es")] }
+        Self { tracks: vec![Track::new("es")], words: Vec::new() }
     }
 }
 
@@ -216,6 +235,18 @@ impl TranslationSettings {
             }
             ids.push(track.id.clone());
         }
+        // One word or name per entry, each once.
+        let mut words: Vec<String> = Vec::new();
+        for word in &self.words {
+            let word: String = word.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+            if !word.is_empty() && !words.iter().any(|w| w.to_lowercase() == word.to_lowercase()) {
+                words.push(word);
+            }
+        }
+        if words.len() > MAX_WORDS {
+            return Err(AppError::BadRequest(format!("at most {MAX_WORDS} words of your own")));
+        }
+        self.words = words;
         Ok(())
     }
 
@@ -288,6 +319,7 @@ mod tests {
                 Track { id: String::new(), name: "Sign".into(), language: String::new(), ..Track::new("") },
                 Track { id: "es".into(), name: "Copy".into(), ..Track::new("es") },
             ],
+            ..Default::default()
         };
         s.validate().unwrap();
         let ids: Vec<&str> = s.tracks.iter().map(|t| t.id.as_str()).collect();
@@ -306,12 +338,13 @@ mod tests {
 
     #[test]
     fn bad_channels_are_refused() {
-        let bad_bus = |bus| TranslationSettings { tracks: vec![Track { bus: Some(bus), ..Track::new("es") }] };
+        let with = |tracks| TranslationSettings { tracks, ..Default::default() };
+        let bad_bus = |bus| with(vec![Track { bus: Some(bus), ..Track::new("es") }]);
         assert!(bad_bus(17).validate().is_err());
-        assert!(TranslationSettings { tracks: vec![Track::new("xx")] }.validate().is_err());
-        assert!(TranslationSettings { tracks: vec![Track { id: "a/b".into(), ..Track::new("es") }] }.validate().is_err());
-        assert!(TranslationSettings { tracks: (0..17).map(|_| Track::new("es")).collect() }.validate().is_err());
-        let mut none = TranslationSettings { tracks: vec![] };
+        assert!(with(vec![Track::new("xx")]).validate().is_err());
+        assert!(with(vec![Track { id: "a/b".into(), ..Track::new("es") }]).validate().is_err());
+        assert!(with((0..17).map(|_| Track::new("es")).collect()).validate().is_err());
+        let mut none = with(vec![]);
         none.validate().unwrap();
         assert!(none.tracks.is_empty(), "no channels is allowed");
     }
@@ -324,8 +357,29 @@ mod tests {
         assert_eq!(manual.sound(), Ok(9));
         let no_bus = Track { on: true, ..Track::new("es") };
         assert!(no_bus.sound().is_err());
+        assert!(!manual.captions() && manual.text_source().is_err());
+        // The interpreter's voice as before, and the same bus is written.
+        let hybrid = Track { mode: Mode::Hybrid, ..manual.clone() };
+        assert_eq!((hybrid.sound(), hybrid.captions(), hybrid.text_source()), (Ok(9), true, Ok(9)));
+        assert_eq!(Track { on: false, ..hybrid.clone() }.text_source(), Err("off".into()));
         let automatic = Track { mode: Mode::Automatic, source_bus: Some(1), ..manual };
         assert_eq!(automatic.sound(), Err("automatic translation isn't available yet".into()));
         assert!(!automatic.captions());
+    }
+
+    #[test]
+    fn the_churchs_own_words() {
+        let mut s: TranslationSettings = serde_json::from_str(
+            r#"{"tracks":[{"language":"es","mode":"hybrid","bus":9}],"words":[" Pastor  Ionescu ","pastor ionescu","","Betel"]}"#,
+        )
+        .unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.tracks[0].mode, Mode::Hybrid);
+        assert_eq!(s.words, ["Pastor Ionescu", "Betel"]);
+        // Older files have none.
+        let old: TranslationSettings = serde_json::from_str(r#"{"tracks":[]}"#).unwrap();
+        assert!(old.words.is_empty());
+        s.words = (0..=MAX_WORDS).map(|i| format!("word {i}")).collect();
+        assert!(s.validate().is_err());
     }
 }

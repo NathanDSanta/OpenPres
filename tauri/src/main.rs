@@ -272,6 +272,24 @@ fn run_server() {
                 });
             }
 
+            // Live text of the translation channels -> the server's windows (screens and the
+            // stream show it in Live text elements).
+            {
+                let app_handle = app.handle().clone();
+                let mut rx = state.live_text.subscribe();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        match rx.recv().await {
+                            Ok(snapshot) => {
+                                let _ = app_handle.emit("openpres://live-text", snapshot);
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(_) => break,
+                        }
+                    }
+                });
+            }
+
             // A background program: no Dock icon on macOS.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

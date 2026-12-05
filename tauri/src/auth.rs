@@ -360,15 +360,17 @@ fn public(method: &Method, path: &str) -> bool {
         || (path == "/server/quit" && method == Method::POST)
 }
 
-/// What phones with the Translation app may do without a login: see the tracks and listen to
-/// one while it's on (translation.rs). Not while the server sleeps.
+/// What phones with the Translation app may do without a login: see the tracks, listen to one
+/// while it's on and read its live text (translation.rs). Not while the server sleeps.
 fn translation_listener(method: &Method, path: &str) -> bool {
     if method != Method::GET && method != Method::HEAD {
         return false;
     }
     let path = api_path(path);
-    path == "/translation/tracks"
-        || path.strip_prefix("/translation/tracks/").and_then(|rest| rest.strip_suffix("/listen")).is_some_and(|lang| !lang.is_empty() && !lang.contains('/'))
+    let channel = |suffix: &str| {
+        path.strip_prefix("/translation/tracks/").and_then(|rest| rest.strip_suffix(suffix)).is_some_and(|lang| !lang.is_empty() && !lang.contains('/'))
+    };
+    path == "/translation/tracks" || channel("/listen") || channel("/text")
 }
 
 /// General settings (and the song groups and import templates): only the admin.
@@ -496,6 +498,9 @@ mod tests {
         assert!(!translation_listener(&Method::GET, "/api/translation/tracks//listen"));
         assert!(!translation_listener(&Method::GET, "/api/translation/tracks/es/x/listen"));
         assert!(!translation_listener(&Method::GET, "/api/audio/buses/1/listen"));
+        assert!(translation_listener(&Method::GET, "/api/translation/tracks/es/text"));
+        assert!(!translation_listener(&Method::GET, "/api/translation/text"));
+        assert!(!translation_listener(&Method::GET, "/api/translation/text/events"));
     }
 
     #[test]

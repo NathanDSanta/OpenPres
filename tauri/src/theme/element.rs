@@ -105,10 +105,22 @@ pub enum TextSource {
         #[serde(default = "default_timer_format")]
         format: String,
     },
+    /// What's said on a translation channel with live text (live_text, the interpreter + text
+    /// mode): its newest words, rolling, up to `length` characters.
+    LiveText {
+        /// The channel's key (translation.rs).
+        #[serde(default)]
+        track: String,
+        #[serde(default = "default_live_text_length")]
+        length: u32,
+    },
 }
 
 fn default_clock_format() -> String {
     "HH:mm".into()
+}
+fn default_live_text_length() -> u32 {
+    120
 }
 fn default_timer_format() -> String {
     "mm:ss".into()
@@ -267,5 +279,18 @@ impl From<ElementRaw> for Element {
             _ => {}
         }
         element
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_text_elements() {
+        let source: TextSource = serde_json::from_str(r#"{"type":"live_text","track":"es"}"#).unwrap();
+        assert!(matches!(&source, TextSource::LiveText { track, length: 120 } if track == "es"));
+        let saved = serde_json::to_value(&source).unwrap();
+        assert_eq!(saved, serde_json::json!({ "type": "live_text", "track": "es", "length": 120 }));
     }
 }

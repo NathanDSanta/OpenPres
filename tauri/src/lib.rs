@@ -15,6 +15,7 @@ pub mod groups;
 pub mod layers;
 pub mod linux_graphics;
 pub mod live;
+pub mod live_text;
 pub mod logging;
 pub mod macros;
 pub mod media;
@@ -122,6 +123,7 @@ pub fn build_app(
         screen_presets: RwLock::new(screen_presets),
         macros: RwLock::new(macros),
         translation,
+        live_text: Default::default(),
         macro_runs,
         workspace: RwLock::new(workspace),
         dashboards: RwLock::new(dashboards),
@@ -157,10 +159,12 @@ pub fn build_app(
     }))
 }
 
-/// Background work: media end-of-item handling, stream housekeeping, and macros that start
-/// by themselves. Call once from inside the async runtime.
+/// Background work: media end-of-item handling, stream housekeeping, macros that start by
+/// themselves and the live text of translation channels. Call once from inside the async runtime.
 pub fn spawn_background(state: SharedState) {
     macros::spawn_triggers(state.clone());
+    live_text::spawn(state.clone());
+    live_text::youtube::spawn(state.clone());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(200));
         loop {

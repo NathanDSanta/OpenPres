@@ -10,8 +10,8 @@ viewer app (OpenPres-V), the Stream Deck plugin (OpenPres-SD) and the Translatio
   `docs/…`, `chore/…` or `ci/…`, open the pull request into `develop`, and give it a title that
   says what kind of change it is: `feat: …`, `fix: …`, `perf: …`, `docs: …`, `ci: …`,
   `chore: …`. "Pull request rules" checks both.
-- `main`: the stable releases. Only `develop` (through `/release`) and `hotfix/…` branches go
-  into it.
+- `main`: the stable releases. Only `develop` (a release pull request) and `hotfix/…` branches
+  go into it.
 - Merge with **Create a merge commit**.
 
 ## Betas: by themselves
@@ -34,17 +34,13 @@ server.
 
 ## Stable releases: only when asked
 
-On Telegram, to the OpenPres bot:
-
-| Command | What it does |
+| Release | How |
 |---|---|
-| `/release` | The server: `develop` goes into `main`, released as X.**Y+1**.0. |
-| `/release M` | The same for the Manager (`V`, `SD`, `T` for the others). |
-| `/hotfix 12` | Merges hotfix pull request #12 (a `hotfix/…` branch into `main`), released as X.Y.**Z+1**. Then `main` goes back into `develop` and a beta follows straight away (X.Y.Z+1.1), so the beta program has the fix too. |
-| `/hotfix M 12` | The same in the Manager's repository. |
+| Stable, X.**Y+1**.0 | A pull request from `develop` into `main` titled `Release vX.Y.0`, merged with a merge commit. |
+| Hotfix, X.Y.**Z+1** | A `hotfix/…` branch from `main`, with a pull request into `main`. Once it's merged, `main` goes back into `develop` and a beta follows straight away (X.Y.Z+1.1), so the beta program has the fix too. |
 
-No pull request into `main` exists until you ask: the bot opens it and merges it, and the push
-to `main` starts the release.
+No pull request into `main` exists until a release is asked for. The push to `main` starts the
+release.
 
 A major release (X+1.0.0) happens only when Nathan asks for one: run the **Release** workflow by
 hand on `main` with "major".
