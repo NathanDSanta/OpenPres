@@ -47,6 +47,7 @@ sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # Scaling camera frames for the stream (SIMD).
 fast_image_resize = "5"
+jpeg-encoder = { version = "0.6", features = ["simd"] }
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 fontdb = "0.23"

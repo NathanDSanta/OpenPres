@@ -111,7 +111,7 @@ fn cors() -> CorsLayer {
         .allow_credentials(true)
         .allow_methods(AllowMethods::mirror_request())
         .allow_headers(AllowHeaders::mirror_request())
-        .expose_headers([axum::http::header::CONTENT_TYPE])
+        .expose_headers([axum::http::header::CONTENT_TYPE, axum::http::HeaderName::from_static("x-frame")])
 }
 
 /// Axum 0.7 path params use `/:id` syntax.
