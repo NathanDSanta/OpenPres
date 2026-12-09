@@ -5,6 +5,7 @@
 pub mod library;
 pub mod player;
 pub mod playlists;
+pub mod thumbs;
 
 pub use library::{MediaItem, MediaKind, MediaLibrary};
 pub use player::{MediaPlayer, Slot};
