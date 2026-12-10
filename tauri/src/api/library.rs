@@ -112,27 +112,21 @@ async fn delete_library(
 async fn list_all_presentations(
     State(s): State<SharedState>,
 ) -> Result<Json<Vec<PresentationSummary>>, AppError> {
-    let libs = s.libraries.read().await;
-    let mut out = Vec::new();
-    for lib in libs.list() {
-        for p in libs.list_presentations(lib.id)? {
-            let mut summary = p.summary();
-            summary.library_id = Some(lib.id);
-            summary.library_name = Some(lib.name.clone());
-            out.push(summary);
-        }
-    }
-    out.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-    Ok(Json(out))
+    // Off the async workers: a library that changed on disk is read again first.
+    let list = tokio::task::spawn_blocking(move || s.libraries.blocking_read().list_all_presentations())
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    Ok(Json(list))
 }
 
 async fn list_presentations(
     State(s): State<SharedState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<PresentationSummary>>, AppError> {
-    let libs = s.libraries.read().await;
-    let list = libs.list_presentations(id)?;
-    Ok(Json(list.iter().map(|p| p.summary()).collect()))
+    let list = tokio::task::spawn_blocking(move || s.libraries.blocking_read().list_presentations(id))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+    Ok(Json(list))
 }
 async fn create_presentation(
     State(s): State<SharedState>,

@@ -196,6 +196,7 @@ impl MediaLibrary {
         if path.exists() {
             std::fs::remove_file(path)?;
         }
+        super::thumbs::delete(&self.dir, id);
         self.items.remove(pos);
         self.save()
     }

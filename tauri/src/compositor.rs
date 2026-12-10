@@ -55,11 +55,14 @@ pub struct LookVideo {
     pub looped: bool,
 }
 
-/// The slides and graphics, drawn by the main window (straight RGBA, the stream's size),
-/// kept in YUV with their transparency.
+/// The slides and graphics, drawn by the main window (straight RGBA), kept in YUV with their
+/// transparency. The window may send only the part that isn't transparent (lyrics in the
+/// lower third: a fifth of the frame), placed at (x, y); the rest is transparent.
 pub struct Overlay {
     pub width: u32,
     pub height: u32,
+    x: u32,
+    y: u32,
     image: Image,
     /// Per row, the first and last pixel that isn't transparent (blending skips the rest).
     spans: Vec<Option<(u32, u32)>>,
@@ -70,28 +73,40 @@ pub struct Overlay {
 
 impl Overlay {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>, look_video: Option<LookVideo>) -> Result<Self, String> {
-        if rgba.len() != (width as usize) * (height as usize) * 4 {
-            return Err(format!("expected {}x{} RGBA ({} bytes), got {} bytes", width, height, width as usize * height as usize * 4, rgba.len()));
-        }
+        Self::placed(width, height, Rect { x: 0, y: 0, w: width, h: height }, rgba, look_video)
+    }
+
+    /// An overlay whose pixels (`part.w` x `part.h` RGBA) cover only `part` of the frame.
+    pub fn placed(width: u32, height: u32, part: Rect, rgba: Vec<u8>, look_video: Option<LookVideo>) -> Result<Self, String> {
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err("the stream's width and height are even".into());
         }
-        let spans = rgba
-            .chunks_exact(width as usize * 4)
-            .map(|row| {
-                let alpha = |x: &usize| row[x * 4 + 3] != 0;
-                let first = (0..width as usize).find(alpha)?;
-                let last = (0..width as usize).rev().find(alpha)?;
-                Some((first as u32, last as u32))
-            })
-            .collect();
-        let image = Image::from_rgb(width, height, &rgba, 4);
-        let opaque = image.opaque();
+        if [part.x, part.y, part.w, part.h].iter().any(|v| !v.is_multiple_of(2)) || part.x + part.w > width || part.y + part.h > height {
+            return Err(format!("the part {}x{} at {},{} must be even and inside {width}x{height}", part.w, part.h, part.x, part.y));
+        }
+        if rgba.len() != (part.w as usize) * (part.h as usize) * 4 {
+            return Err(format!("expected {}x{} RGBA ({} bytes), got {} bytes", part.w, part.h, part.w as usize * part.h as usize * 4, rgba.len()));
+        }
+        let spans = if part.w == 0 {
+            vec![None; part.h as usize]
+        } else {
+            rgba.chunks_exact(part.w as usize * 4)
+                .map(|row| {
+                    let alpha = |x: &usize| row[x * 4 + 3] != 0;
+                    let first = (0..part.w as usize).find(alpha)?;
+                    let last = (0..part.w as usize).rev().find(alpha)?;
+                    Some((first as u32, last as u32))
+                })
+                .collect()
+        };
+        let image = Image::from_rgb(part.w, part.h, &rgba, 4);
+        let whole = (part.x, part.y, part.w, part.h) == (0, 0, width, height);
+        let opaque = whole && image.opaque();
         let look_video = look_video.and_then(|mut v| {
             v.rect = clamp_rect(v.rect, width, height)?;
             Some(v)
         });
-        Ok(Self { width, height, image, spans, opaque, look_video })
+        Ok(Self { width, height, x: part.x, y: part.y, image, spans, opaque, look_video })
     }
 }
 
@@ -508,7 +523,7 @@ fn compose(
         }
     }
     if let Some(ov) = overlay {
-        out.draw(&ov.image, 0, 0, Some(&ov.spans));
+        out.draw(&ov.image, ov.x, ov.y, Some(&ov.spans));
     }
 }
 
@@ -549,8 +564,8 @@ fn camera_loop(base: Arc<BaseCell>, source: CameraSource, cam: Arc<CameraCell>, 
     }
 }
 
-/// JPEG -> RGB scaled to cover w x h (cropping what doesn't fit), like the screens do.
-fn decode_cover(jpeg: &[u8], w: u32, h: u32, resizer: &mut fr::Resizer) -> Result<Vec<u8>, String> {
+/// A camera's JPEG frame as RGB.
+pub(crate) fn decode_jpeg(jpeg: &[u8]) -> Result<image::RgbImage, String> {
     let decoded = match image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg) {
         Ok(img) => img,
         // Many webcams send MJPEG frames without Huffman tables; add the standard ones.
@@ -559,7 +574,12 @@ fn decode_cover(jpeg: &[u8], w: u32, h: u32, resizer: &mut fr::Resizer) -> Resul
             None => return Err(first.to_string()),
         },
     };
-    let rgb = decoded.into_rgb8();
+    Ok(decoded.into_rgb8())
+}
+
+/// JPEG -> RGB scaled to cover w x h (cropping what doesn't fit), like the screens do.
+fn decode_cover(jpeg: &[u8], w: u32, h: u32, resizer: &mut fr::Resizer) -> Result<Vec<u8>, String> {
+    let rgb = decode_jpeg(jpeg)?;
     let (sw, sh) = rgb.dimensions();
     if sw == 0 || sh == 0 {
         return Err("empty camera frame".into());
@@ -729,6 +749,23 @@ mod tests {
         assert_eq!(cell.next().unwrap().image.y[0], 2);
         assert_eq!(cell.next().unwrap().image.y[0], 3);
         assert!(cell.next().is_none());
+    }
+
+    #[test]
+    fn a_part_of_the_overlay_goes_where_it_belongs() {
+        let rect = Rect { x: 0, y: 0, w: 8, h: 8 };
+        let part = Rect { x: 2, y: 4, w: 4, h: 2 };
+        let ov = Overlay::placed(8, 8, part, [255u8, 255, 255, 255].repeat(8), None).unwrap();
+        assert!(!ov.opaque, "a part is never the whole picture");
+        let (out, _, _) = composed(8, 8, Some(&base(rect, Background::Color([0, 0, 0]), None)), None, None, Some(&ov));
+        let y = |x: usize, row: usize| out[row * 8 + x];
+        assert_eq!(y(2, 4), 235, "white inside the part");
+        assert_eq!(y(5, 5), 235);
+        assert_eq!(y(1, 4), 16, "black around it");
+        assert_eq!(y(2, 6), 16);
+        assert!(Overlay::placed(8, 8, Rect { x: 1, y: 0, w: 4, h: 2 }, vec![0; 32], None).is_err(), "odd");
+        assert!(Overlay::placed(8, 8, Rect { x: 6, y: 0, w: 4, h: 2 }, vec![0; 32], None).is_err(), "outside");
+        assert!(Overlay::placed(8, 8, Rect { x: 0, y: 0, w: 0, h: 0 }, vec![], None).is_ok(), "nothing to show");
     }
 
     #[test]

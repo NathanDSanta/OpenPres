@@ -104,18 +104,63 @@ async fn known(s: &SharedState, device: &str) -> Result<(), AppError> {
     }
 }
 
-/// GET /devices/video/frame?device=nokhwa:0 -> latest JPEG (204 while the camera starts).
-async fn frame(State(s): State<SharedState>, Query(q): Query<DeviceQuery>) -> Result<Response, AppError> {
+#[derive(Deserialize)]
+struct FrameQuery {
+    device: String,
+    /// How wide the viewer draws it (pixels): a preview about that wide instead of the
+    /// camera's whole frame (100 Mbit/s and more per viewer at 1080p).
+    w: Option<u32>,
+    /// The number (`x-frame`) of the frame the viewer has: wait for the next one (up to a
+    /// second) instead of sending the same one again.
+    after: Option<u64>,
+    /// MJPEG: frames a second at most.
+    fps: Option<u32>,
+}
+
+/// The session's latest frame, shrunk to `width` when asked (off the async workers).
+async fn latest(session: &Arc<crate::devices::capture::Session>, width: Option<u32>) -> Option<(u64, Arc<Vec<u8>>)> {
+    match crate::devices::capture::preview_width(width) {
+        None => session.frame(),
+        Some(w) => {
+            let session = session.clone();
+            tokio::task::spawn_blocking(move || session.preview(w)).await.ok().flatten()
+        }
+    }
+}
+
+fn jpeg_body(jpeg: Arc<Vec<u8>>) -> Body {
+    Body::from(axum::body::Bytes::from_owner(SharedBytes(jpeg)))
+}
+
+/// A frame shared with the capture without copying it.
+struct SharedBytes(Arc<Vec<u8>>);
+impl AsRef<[u8]> for SharedBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+/// GET /devices/video/frame?device=nokhwa:0[&w=640][&after=<x-frame>] -> latest JPEG (204
+/// while the camera starts, or when no new frame came within a second of `after`).
+async fn frame(State(s): State<SharedState>, Query(q): Query<FrameQuery>) -> Result<Response, AppError> {
     known(&s, &q.device).await?;
     let session = s.capture.session(&q.device);
-    match session.frame() {
+    if let Some(seen) = q.after {
+        if !session.next_frame(seen, Duration::from_secs(1)).await {
+            return Ok(match session.error() {
+                Some(e) => AppError::Device(e).into_response(),
+                None => StatusCode::NO_CONTENT.into_response(),
+            });
+        }
+    }
+    match latest(&session, q.w).await {
         Some((seq, jpeg)) => Ok((
             [
                 (header::CONTENT_TYPE, "image/jpeg".to_string()),
                 (header::CACHE_CONTROL, "no-store".to_string()),
                 (header::HeaderName::from_static("x-frame"), seq.to_string()),
             ],
-            jpeg.as_ref().clone(),
+            jpeg_body(jpeg),
         )
             .into_response()),
         None => match session.error() {
@@ -125,14 +170,15 @@ async fn frame(State(s): State<SharedState>, Query(q): Query<DeviceQuery>) -> Re
     }
 }
 
-/// GET /devices/video/mjpeg?device=... -> multipart MJPEG stream for <img> previews.
-async fn mjpeg(State(s): State<SharedState>, Query(q): Query<DeviceQuery>) -> Result<Response, AppError> {
+/// GET /devices/video/mjpeg?device=...[&w=640][&fps=15] -> multipart MJPEG stream for <img>
+/// previews, each new frame once (shrunk to about `w` pixels wide, at most `fps` a second).
+async fn mjpeg(State(s): State<SharedState>, Query(q): Query<FrameQuery>) -> Result<Response, AppError> {
     known(&s, &q.device).await?;
     let session = s.capture.session(&q.device);
     let device = q.device.clone();
-    let stream = futures_util::stream::unfold((s, device, session, 0u64), |(s, device, mut session, mut last)| async move {
+    let (width, gap) = (q.w, Duration::from_millis(1000 / u64::from(q.fps.unwrap_or(60).clamp(1, 60))));
+    let stream = futures_util::stream::unfold((s, device, session, 0u64), move |(s, device, mut session, mut last)| async move {
         loop {
-            tokio::time::sleep(Duration::from_millis(30)).await;
             // A camera that fails keeps being tried (capture.rs): the preview waits on the last
             // picture instead of ending, and goes on when frames come again.
             if session.stopped() {
@@ -146,7 +192,11 @@ async fn mjpeg(State(s): State<SharedState>, Query(q): Query<DeviceQuery>) -> Re
                 }
                 continue;
             }
-            if let Some((seq, jpeg)) = session.frame() {
+            if !session.next_frame(last, Duration::from_millis(500)).await {
+                continue;
+            }
+            let started = tokio::time::Instant::now();
+            if let Some((seq, jpeg)) = latest(&session, width).await {
                 if seq != last {
                     let mut part = format!(
                         "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
@@ -155,6 +205,7 @@ async fn mjpeg(State(s): State<SharedState>, Query(q): Query<DeviceQuery>) -> Re
                     .into_bytes();
                     part.extend_from_slice(&jpeg);
                     part.extend_from_slice(b"\r\n");
+                    tokio::time::sleep_until(started + gap).await;
                     return Some((Ok::<_, std::io::Error>(part), (s, device, session, seq)));
                 }
             }
