@@ -333,12 +333,11 @@ fn jpeg_of(buffer: &nokhwa::Buffer) -> Result<Vec<u8>, String> {
         }
         return Ok(buffer.buffer().to_vec());
     }
+    // Raw frames (capture cards that only send YUY2 or NV12, webcams at sizes they can't
+    // compress): about 11 ms for a 1080p frame instead of 50 with the image crate's encoder,
+    // which held such cameras to about 20 frames a second.
     let image = buffer.decode_image::<RgbFormat>().map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80)
-        .encode_image(&image)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    encode_jpeg(image.as_raw(), image.width(), image.height(), 80)
 }
 
 fn run_nokhwa(raw: &str, session: &Session, format: (u32, u32, u32)) -> Result<(), String> {
@@ -381,11 +380,7 @@ fn mock_picture(name: &str, w: u32, h: u32) -> Option<Arc<Vec<u8>>> {
                 img.crop_imm((img.width() - cw) / 2, (img.height() - ch) / 2, cw, ch)
             };
             let img = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgb8();
-            let mut out = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
-                .encode_image(&img)
-                .map_err(|e| e.to_string())?;
-            Ok(out)
+            encode_jpeg(img.as_raw(), w, h, 85)
         });
     match picture {
         Ok(jpeg) => Some(Arc::new(jpeg)),
@@ -419,11 +414,7 @@ fn run_mock(name: &str, session: &Session, (w, h, fps): (u32, u32, u32)) -> Resu
                     let shade = (y * 255 / h) as u8 / 3;
                     image::Rgb([base[0].saturating_sub(shade), base[1].saturating_sub(shade), base[2].saturating_sub(shade)])
                 });
-                let mut out = Vec::new();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70)
-                    .encode_image(&img)
-                    .map_err(|e| e.to_string())?;
-                Arc::new(out)
+                Arc::new(encode_jpeg(img.as_raw(), w, h, 70)?)
             }
         };
         session.publish(frame);
