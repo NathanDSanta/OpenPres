@@ -32,6 +32,10 @@ const RETRY_AFTER_MS: i64 = 2_000;
 pub struct Session {
     latest: RwLock<Option<Arc<Vec<u8>>>>,
     seq: AtomicU64,
+    /// The number of the latest frame, for those waiting for the next one.
+    tick: tokio::sync::watch::Sender<u64>,
+    /// Smaller copies of the latest frame (previews), made once for all who ask.
+    previews: Mutex<Previews>,
     last_access: AtomicI64,
     stop: AtomicBool,
     error: Mutex<Option<String>>,
@@ -48,6 +52,8 @@ impl Session {
         Self {
             latest: RwLock::new(None),
             seq: AtomicU64::new(0),
+            tick: tokio::sync::watch::Sender::new(0),
+            previews: Mutex::new(Previews::default()),
             last_access: AtomicI64::new(now_ms()),
             stop: AtomicBool::new(false),
             error: Mutex::new(None),
@@ -88,9 +94,44 @@ impl Session {
             thread::sleep(Duration::from_millis(50));
         }
     }
+    /// Makes `frame` the latest one and wakes those waiting for it.
+    fn publish(&self, frame: Arc<Vec<u8>>) {
+        *self.latest.write().unwrap() = Some(frame);
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.tick.send_replace(seq);
+    }
+    /// Waits (up to `timeout`) for a frame other than number `seen`; false if none came.
+    pub async fn next_frame(&self, seen: u64, timeout: Duration) -> bool {
+        self.touch();
+        let mut rx = self.tick.subscribe();
+        tokio::time::timeout(timeout, rx.wait_for(|seq| *seq != seen)).await.is_ok_and(|r| r.is_ok())
+    }
+    /// The latest frame at most `width` pixels wide (previews): made once per frame and width
+    /// for everyone asking, the frame decoded once for all widths. Blocking.
+    pub fn preview(&self, width: u32) -> Option<(u64, Arc<Vec<u8>>)> {
+        // The frame is taken once the lock is held: viewers that waited get the newest one
+        // instead of making copies of an older frame in turn.
+        let mut previews = self.previews.lock().unwrap_or_else(|e| e.into_inner());
+        let (seq, full) = self.frame()?;
+        if previews.seq != seq {
+            *previews = Previews { seq, ..Previews::default() };
+        }
+        if let Some(jpeg) = previews.made.get(&width) {
+            return Some((seq, jpeg.clone()));
+        }
+        let small = match previews.shrink(&full, width) {
+            Ok(Some(jpeg)) => Arc::new(jpeg),
+            Ok(None) => full,
+            Err(e) => {
+                tracing::debug!("camera preview not shrunk: {e}");
+                full
+            }
+        };
+        previews.made.insert(width, small.clone());
+        Some((seq, small))
+    }
     fn put(&self, jpeg: Vec<u8>) {
-        *self.latest.write().unwrap() = Some(Arc::new(jpeg));
-        self.seq.fetch_add(1, Ordering::Relaxed);
+        self.publish(Arc::new(jpeg));
         let mut error = self.error.lock().unwrap();
         if error.is_some() {
             *error = None;
@@ -179,6 +220,54 @@ impl CaptureManager {
     }
 }
 
+/// Widths previews are made in: a viewer's width is rounded up to one of these, so viewers of
+/// about the same size share one copy. Wider than the largest: the camera's own frames.
+const PREVIEW_WIDTHS: [u32; 5] = [320, 480, 640, 960, 1280];
+
+/// The preview width to make for a viewer that draws the camera `asked` pixels wide.
+pub fn preview_width(asked: Option<u32>) -> Option<u32> {
+    let asked = asked?.max(1);
+    PREVIEW_WIDTHS.iter().copied().find(|&w| w >= asked)
+}
+
+/// Previews of one frame: the frame decoded (once) and the copies made from it.
+#[derive(Default)]
+struct Previews {
+    seq: u64,
+    decoded: Option<image::RgbImage>,
+    made: HashMap<u32, Arc<Vec<u8>>>,
+}
+
+impl Previews {
+    /// `jpeg` made `width` pixels wide (None when it isn't wider).
+    fn shrink(&mut self, jpeg: &[u8], width: u32) -> Result<Option<Vec<u8>>, String> {
+        use fast_image_resize as fr;
+        if self.decoded.is_none() {
+            self.decoded = Some(crate::compositor::decode_jpeg(jpeg)?);
+        }
+        let rgb = self.decoded.as_ref().ok_or("no picture")?;
+        let (w, h) = rgb.dimensions();
+        if w <= width || w == 0 {
+            return Ok(None);
+        }
+        let height = ((u64::from(h) * u64::from(width) / u64::from(w)) as u32).max(2) & !1;
+        let src = fr::images::ImageRef::new(w, h, rgb.as_raw(), fr::PixelType::U8x3).map_err(|e| e.to_string())?;
+        let mut dst = fr::images::Image::new(width, height, fr::PixelType::U8x3);
+        let options = fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::Bilinear));
+        fr::Resizer::new().resize(&src, &mut dst, &options).map_err(|e| e.to_string())?;
+        encode_jpeg(dst.buffer(), width, height, 75).map(Some)
+    }
+}
+
+/// RGB pixels as JPEG (several times quicker than the `image` crate's encoder: a 1080p frame
+/// in about 11 ms instead of 55).
+pub fn encode_jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, String> {
+    let (w, h) = (u16::try_from(width).map_err(|e| e.to_string())?, u16::try_from(height).map_err(|e| e.to_string())?);
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, quality).encode(rgb, w, h, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 fn run(device_id: &str, session: &Session, format: Option<(u32, u32, u32)>) -> Result<(), String> {
     if let Some(name) = device_id.strip_prefix("mock-video:") {
         return run_mock(name, session, format.unwrap_or((640, 360, 30)));
@@ -244,12 +333,11 @@ fn jpeg_of(buffer: &nokhwa::Buffer) -> Result<Vec<u8>, String> {
         }
         return Ok(buffer.buffer().to_vec());
     }
+    // Raw frames (capture cards that only send YUY2 or NV12, webcams at sizes they can't
+    // compress): about 11 ms for a 1080p frame instead of 50 with the image crate's encoder,
+    // which held such cameras to about 20 frames a second.
     let image = buffer.decode_image::<RgbFormat>().map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80)
-        .encode_image(&image)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    encode_jpeg(image.as_raw(), image.width(), image.height(), 80)
 }
 
 fn run_nokhwa(raw: &str, session: &Session, format: (u32, u32, u32)) -> Result<(), String> {
@@ -292,11 +380,7 @@ fn mock_picture(name: &str, w: u32, h: u32) -> Option<Arc<Vec<u8>>> {
                 img.crop_imm((img.width() - cw) / 2, (img.height() - ch) / 2, cw, ch)
             };
             let img = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgb8();
-            let mut out = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
-                .encode_image(&img)
-                .map_err(|e| e.to_string())?;
-            Ok(out)
+            encode_jpeg(img.as_raw(), w, h, 85)
         });
     match picture {
         Ok(jpeg) => Some(Arc::new(jpeg)),
@@ -330,15 +414,10 @@ fn run_mock(name: &str, session: &Session, (w, h, fps): (u32, u32, u32)) -> Resu
                     let shade = (y * 255 / h) as u8 / 3;
                     image::Rgb([base[0].saturating_sub(shade), base[1].saturating_sub(shade), base[2].saturating_sub(shade)])
                 });
-                let mut out = Vec::new();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70)
-                    .encode_image(&img)
-                    .map_err(|e| e.to_string())?;
-                Arc::new(out)
+                Arc::new(encode_jpeg(img.as_raw(), w, h, 70)?)
             }
         };
-        *session.latest.write().unwrap() = Some(frame);
-        session.seq.fetch_add(1, Ordering::Relaxed);
+        session.publish(frame);
         t = t.wrapping_add(1);
         next += period;
         let now = std::time::Instant::now();
@@ -361,6 +440,42 @@ mod tests {
             assert!(now_ms() - start < 5_000, "timed out waiting for {what}");
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn previews_are_made_once_per_frame_and_width() {
+        assert_eq!(preview_width(Some(600)), Some(640));
+        assert_eq!(preview_width(Some(100)), Some(320));
+        assert_eq!(preview_width(Some(1920)), None, "wide viewers get the camera's own frames");
+        assert_eq!(preview_width(None), None);
+
+        let session = Session::new();
+        let rgb = vec![90u8; 1920 * 1080 * 3];
+        session.put(encode_jpeg(&rgb, 1920, 1080, 80).unwrap());
+        let (seq, small) = session.preview(640).unwrap();
+        let size = image::load_from_memory(&small).unwrap();
+        assert_eq!((size.width(), size.height()), (640, 360));
+        assert!(Arc::ptr_eq(&session.preview(640).unwrap().1, &small), "shared by everyone asking");
+        // A narrow frame isn't made bigger.
+        session.put(encode_jpeg(&vec![90u8; 320 * 180 * 3], 320, 180, 80).unwrap());
+        let (next, same) = session.preview(640).unwrap();
+        assert!(next > seq);
+        assert!(Arc::ptr_eq(&same, &session.frame().unwrap().1));
+    }
+
+    #[tokio::test]
+    async fn waiting_for_the_next_frame() {
+        let session = Arc::new(Session::new());
+        session.put(vec![0xFF, 0xD8]);
+        let seen = session.frame().unwrap().0;
+        assert!(!session.next_frame(seen, Duration::from_millis(50)).await, "no new frame");
+        let s = session.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            s.put(vec![0xFF, 0xD8]);
+        });
+        assert!(session.next_frame(seen, Duration::from_secs(2)).await);
+        assert!(session.next_frame(0, Duration::from_millis(1)).await, "an older one returns at once");
     }
 
     #[test]

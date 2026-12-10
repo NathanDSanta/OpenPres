@@ -549,8 +549,8 @@ fn camera_loop(base: Arc<BaseCell>, source: CameraSource, cam: Arc<CameraCell>, 
     }
 }
 
-/// JPEG -> RGB scaled to cover w x h (cropping what doesn't fit), like the screens do.
-fn decode_cover(jpeg: &[u8], w: u32, h: u32, resizer: &mut fr::Resizer) -> Result<Vec<u8>, String> {
+/// A camera's JPEG frame as RGB.
+pub(crate) fn decode_jpeg(jpeg: &[u8]) -> Result<image::RgbImage, String> {
     let decoded = match image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg) {
         Ok(img) => img,
         // Many webcams send MJPEG frames without Huffman tables; add the standard ones.
@@ -559,7 +559,12 @@ fn decode_cover(jpeg: &[u8], w: u32, h: u32, resizer: &mut fr::Resizer) -> Resul
             None => return Err(first.to_string()),
         },
     };
-    let rgb = decoded.into_rgb8();
+    Ok(decoded.into_rgb8())
+}
+
+/// JPEG -> RGB scaled to cover w x h (cropping what doesn't fit), like the screens do.
+fn decode_cover(jpeg: &[u8], w: u32, h: u32, resizer: &mut fr::Resizer) -> Result<Vec<u8>, String> {
+    let rgb = decode_jpeg(jpeg)?;
     let (sw, sh) = rgb.dimensions();
     if sw == 0 || sh == 0 {
         return Err("empty camera frame".into());
