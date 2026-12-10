@@ -35,6 +35,7 @@ pub fn routes() -> Router<SharedState> {
         .route("/media/:id/move", post(move_item))
         .route("/media/:id/meta", put(set_meta))
         .route("/media/:id/file", get(file))
+        .route("/media/:id/thumb", get(thumb))
         .route("/media/playlists", get(list_playlists).post(create_playlist))
         .route("/media/playlists/:id", put(update_playlist).delete(delete_playlist))
         .route("/player", get(player_state))
@@ -214,6 +215,39 @@ async fn file(State(s): State<SharedState>, Path(id): Path<Uuid>, req: Request) 
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("private, max-age=86400"),
     );
+    Ok(Response::from_parts(parts, Body::new(body)).into_response())
+}
+
+#[derive(Deserialize)]
+struct ThumbQuery {
+    /// How wide it's shown (pixels): rounded up to 160, 320, 480 or 640.
+    w: Option<u32>,
+}
+
+/// GET /media/:id/thumb?w=320 -> a small JPEG of a picture or a video (made the first time),
+/// for lists that would otherwise download every file whole. 404 for audio.
+async fn thumb(State(s): State<SharedState>, Path(id): Path<Uuid>, Query(q): Query<ThumbQuery>, req: Request) -> Result<Response, AppError> {
+    use crate::media::thumbs;
+    let width = thumbs::width(q.w);
+    let (source, kind, out) = {
+        let media = s.media.read().await;
+        let item = media.get(id)?;
+        (media.path_of(item), item.kind, thumbs::file(&media.dir, id, width))
+    };
+    if !out.exists() {
+        let _making = thumbs::MAKING.acquire().await.map_err(|e| AppError::Internal(e.to_string()))?;
+        // Asked for meanwhile and made by someone else.
+        if !out.exists() {
+            let ffmpeg = s.ffmpeg().await;
+            let target = out.clone();
+            tokio::task::spawn_blocking(move || thumbs::make(kind, &source, &target, width, &ffmpeg))
+                .await
+                .map_err(|e| AppError::Internal(e.to_string()))??;
+        }
+    }
+    let response = ServeFile::new(out).oneshot(req).await.map_err(|e| AppError::Internal(e.to_string()))?;
+    let (mut parts, body) = response.into_parts();
+    parts.headers.insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, max-age=86400"));
     Ok(Response::from_parts(parts, Body::new(body)).into_response())
 }
 
