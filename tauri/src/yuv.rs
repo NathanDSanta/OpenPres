@@ -80,6 +80,11 @@ impl Image {
         let alpha = channels == 4;
         let mut a_luma = if alpha { vec![0u8; w * h] } else { vec![] };
         let mut a_chroma = if alpha { vec![0u8; w * h / 4] } else { vec![] };
+        if w < 2 || h < 2 {
+            // Nothing to convert (an overlay with nothing visible is 0x0).
+            let alpha = alpha.then_some(Alpha { luma: a_luma, chroma: a_chroma });
+            return Self { width, height, y, u, v, alpha };
+        }
         // Bands of rows converted side by side (a 1080p frame: 30 times a second for the
         // camera and up to 30 for the overlay); small pictures in one go.
         let threads = if w * h >= 256 * 256 {
@@ -336,6 +341,13 @@ mod tests {
             }
         }
         (y, u, v, (channels == 4 && !opaque).then_some((al, ac)))
+    }
+
+    #[test]
+    fn empty_pictures_convert_to_nothing() {
+        let img = Image::from_rgb(0, 0, &[], 4);
+        assert!(img.y.is_empty() && img.u.is_empty());
+        assert!(Image::from_rgb(0, 0, &[], 3).alpha.is_none());
     }
 
     #[test]
