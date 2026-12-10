@@ -77,20 +77,79 @@ impl Image {
         let mut y = vec![0u8; w * h];
         let mut u = vec![0u8; w * h / 4];
         let mut v = vec![0u8; w * h / 4];
-        let mut a_luma = if channels == 4 { vec![0u8; w * h] } else { vec![] };
-        let mut a_chroma = if channels == 4 { vec![0u8; w * h / 4] } else { vec![] };
+        let alpha = channels == 4;
+        let mut a_luma = if alpha { vec![0u8; w * h] } else { vec![] };
+        let mut a_chroma = if alpha { vec![0u8; w * h / 4] } else { vec![] };
+        if w < 2 || h < 2 {
+            // Nothing to convert (an overlay with nothing visible is 0x0).
+            let alpha = alpha.then_some(Alpha { luma: a_luma, chroma: a_chroma });
+            return Self { width, height, y, u, v, alpha };
+        }
+        // Bands of rows converted side by side (a 1080p frame: 30 times a second for the
+        // camera and up to 30 for the overlay); small pictures in one go.
+        let threads = if w * h >= 256 * 256 {
+            std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 4)
+        } else {
+            1
+        };
+        let pairs = h / 2;
+        let per = pairs.div_ceil(threads).max(1);
+        let half = w / 2;
+        let stride = w * channels;
         let mut opaque = true;
-        for cy in 0..h / 2 {
-            for cx in 0..w / 2 {
-                // The 2x2 block: luma for each pixel, one chroma for all (alpha-weighted).
-                let (mut sr, mut sg, mut sb, mut sa) = (0u32, 0u32, 0u32, 0u32);
-                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    let (px, py) = (cx * 2 + dx, cy * 2 + dy);
-                    let i = (py * w + px) * channels;
-                    let (r, g, b) = (data[i], data[i + 1], data[i + 2]);
-                    let a = if channels == 4 { data[i + 3] } else { 255 };
-                    y[py * w + px] = rgb_to_yuv(r, g, b)[0];
-                    if channels == 4 {
+        {
+            let bands = data
+                .chunks(per * 2 * stride)
+                .zip(y.chunks_mut(per * 2 * w))
+                .zip(u.chunks_mut(per * half).zip(v.chunks_mut(per * half)))
+                .zip(chunks_or_empty(&mut a_luma, per * 2 * w).zip(chunks_or_empty(&mut a_chroma, per * half)));
+            std::thread::scope(|scope| {
+                let jobs: Vec<_> = bands
+                    .map(|(((src, y), (u, v)), (al, ac))| {
+                        let mut job = move || convert_band(w, channels, src, y, u, v, al, ac);
+                        if threads > 1 { Err(scope.spawn(job)) } else { Ok(job()) }
+                    })
+                    .collect();
+                for job in jobs {
+                    opaque &= match job {
+                        Ok(o) => o,
+                        Err(handle) => handle.join().unwrap_or(false),
+                    };
+                }
+            });
+        }
+        let alpha = (alpha && !opaque).then_some(Alpha { luma: a_luma, chroma: a_chroma });
+        Self { width, height, y, u, v, alpha }
+    }
+}
+
+/// `buf` in chunks of `n`, or (no alpha) as many empty slices as needed.
+fn chunks_or_empty(buf: &mut [u8], n: usize) -> Box<dyn Iterator<Item = &mut [u8]> + Send + '_> {
+    if buf.is_empty() {
+        Box::new(std::iter::repeat_with(|| -> &mut [u8] { &mut [] }))
+    } else {
+        Box::new(buf.chunks_mut(n.max(1)))
+    }
+}
+
+/// Converts whole pairs of rows; returns whether every pixel was opaque.
+#[allow(clippy::too_many_arguments)]
+fn convert_band(w: usize, channels: usize, data: &[u8], y: &mut [u8], u: &mut [u8], v: &mut [u8], a_luma: &mut [u8], a_chroma: &mut [u8]) -> bool {
+    let stride = w * channels;
+    let alpha = channels == 4;
+    let mut opaque = true;
+    for cy in 0..y.len() / (2 * w).max(1) {
+        // Two rows at a time: each 2x2 block gives four lumas and one chroma.
+        let rows = [(cy * 2, &data[cy * 2 * stride..][..stride]), (cy * 2 + 1, &data[(cy * 2 + 1) * stride..][..stride])];
+        for cx in 0..w / 2 {
+            let (mut sr, mut sg, mut sb, mut sa) = (0u32, 0u32, 0u32, 0u32);
+            for (py, line) in rows {
+                for px in [cx * 2, cx * 2 + 1] {
+                    let p = &line[px * channels..px * channels + channels];
+                    let (r, g, b) = (p[0], p[1], p[2]);
+                    let a = if alpha { p[3] } else { 255 };
+                    y[py * w + px] = luma(r, g, b);
+                    if alpha {
                         a_luma[py * w + px] = a;
                         opaque &= a == 255;
                     }
@@ -100,22 +159,28 @@ impl Image {
                     sb += b as u32 * a;
                     sa += a;
                 }
-                let c = cy * (w / 2) + cx;
-                // Colour weighted by alpha (a transparent pixel's colour doesn't count).
-                let [_, cu, cv] = match (sr.checked_div(sa), sg.checked_div(sa), sb.checked_div(sa)) {
-                    (Some(r), Some(g), Some(b)) => rgb_to_yuv(r as u8, g as u8, b as u8),
-                    _ => [0, 128, 128],
-                };
-                u[c] = cu;
-                v[c] = cv;
-                if channels == 4 {
-                    a_chroma[c] = ((sa + 2) / 4) as u8;
-                }
+            }
+            let c = cy * (w / 2) + cx;
+            // Colour weighted by alpha (a transparent pixel's colour doesn't count).
+            let [_, cu, cv] = match (sr.checked_div(sa), sg.checked_div(sa), sb.checked_div(sa)) {
+                (Some(r), Some(g), Some(b)) => rgb_to_yuv(r as u8, g as u8, b as u8),
+                _ => [0, 128, 128],
+            };
+            u[c] = cu;
+            v[c] = cv;
+            if alpha {
+                a_chroma[c] = ((sa + 2) / 4) as u8;
             }
         }
-        let alpha = (channels == 4 && !opaque).then_some(Alpha { luma: a_luma, chroma: a_chroma });
-        Self { width, height, y, u, v, alpha }
     }
+    opaque
+}
+
+/// The luma of [`rgb_to_yuv`] alone (most pixels need only that).
+#[inline]
+fn luma(r: u8, g: u8, b: u8) -> u8 {
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    (16 + ((47 * r + 157 * g + 16 * b + 128) >> 8)).clamp(16, 235) as u8
 }
 
 fn chroma_alpha(a: &[u8], w: usize, h: usize) -> Vec<u8> {
@@ -241,6 +306,67 @@ fn blend(dst: &mut [u8], src: &[u8], alpha: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The conversion as it was written first, pixel by pixel, to check the faster one against.
+    fn from_rgb_reference(width: u32, height: u32, data: &[u8], channels: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>, Option<(Vec<u8>, Vec<u8>)>) {
+        let (w, h) = (width as usize, height as usize);
+        let (mut y, mut u, mut v) = (vec![0u8; w * h], vec![0u8; w * h / 4], vec![0u8; w * h / 4]);
+        let (mut al, mut ac) = (vec![0u8; w * h], vec![0u8; w * h / 4]);
+        let mut opaque = true;
+        for cy in 0..h / 2 {
+            for cx in 0..w / 2 {
+                let (mut sr, mut sg, mut sb, mut sa) = (0u32, 0u32, 0u32, 0u32);
+                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                    let (px, py) = (cx * 2 + dx, cy * 2 + dy);
+                    let i = (py * w + px) * channels;
+                    let (r, g, b) = (data[i], data[i + 1], data[i + 2]);
+                    let a = if channels == 4 { data[i + 3] } else { 255 };
+                    y[py * w + px] = rgb_to_yuv(r, g, b)[0];
+                    al[py * w + px] = a;
+                    opaque &= a == 255;
+                    let a = a as u32;
+                    sr += r as u32 * a;
+                    sg += g as u32 * a;
+                    sb += b as u32 * a;
+                    sa += a;
+                }
+                let c = cy * (w / 2) + cx;
+                let [_, cu, cv] = match (sr.checked_div(sa), sg.checked_div(sa), sb.checked_div(sa)) {
+                    (Some(r), Some(g), Some(b)) => rgb_to_yuv(r as u8, g as u8, b as u8),
+                    _ => [0, 128, 128],
+                };
+                u[c] = cu;
+                v[c] = cv;
+                ac[c] = ((sa + 2) / 4) as u8;
+            }
+        }
+        (y, u, v, (channels == 4 && !opaque).then_some((al, ac)))
+    }
+
+    #[test]
+    fn empty_pictures_convert_to_nothing() {
+        let img = Image::from_rgb(0, 0, &[], 4);
+        assert!(img.y.is_empty() && img.u.is_empty());
+        assert!(Image::from_rgb(0, 0, &[], 3).alpha.is_none());
+    }
+
+    #[test]
+    fn the_fast_conversion_matches_the_reference() {
+        for (w, h) in [(34u32, 18u32), (300, 262)] {
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as u8
+        };
+        for channels in [3, 4] {
+            let data: Vec<u8> = (0..w * h * channels as u32).map(|i| if channels == 4 && i % 4 == 3 && i % 3 == 0 { 0 } else { next() }).collect();
+            let img = Image::from_rgb(w, h, &data, channels);
+            let (y, u, v, alpha) = from_rgb_reference(w, h, &data, channels);
+            assert_eq!((img.y, img.u, img.v), (y, u, v));
+            assert_eq!(img.alpha.map(|a| (a.luma, a.chroma)), alpha);
+        }
+        }
+    }
 
     #[test]
     fn colours_convert_like_bt709() {

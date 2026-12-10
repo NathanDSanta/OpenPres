@@ -133,6 +133,11 @@ async fn stop(State(s): State<SharedState>) -> Json<StreamStatus> {
 struct OverlayQuery {
     w: u32,
     h: u32,
+    /// The part of the frame the pixels cover (all of it when left out): x, y, width, height.
+    x: Option<u32>,
+    y: Option<u32>,
+    pw: Option<u32>,
+    ph: Option<u32>,
     /// A design's background video left out of the picture, to go under it…
     lv: Option<Uuid>,
     /// …where (stream pixels), how it fits, and whether it loops.
@@ -144,9 +149,10 @@ struct OverlayQuery {
     lloop: Option<bool>,
 }
 
-/// POST /stream/overlay?w=1920&h=1080[&lv=<media id>&lx=..&ly=..&lw=..&lh=..&lfit=cover&lloop=true]
-/// Body: w*h straight RGBA pixels of the slides and graphics (everything above the media
-/// layer; the background, camera and media layer are drawn natively).
+/// POST /stream/overlay?w=1920&h=1080[&x=..&y=..&pw=..&ph=..][&lv=<media id>&lx=..&ly=..&lw=..&lh=..&lfit=cover&lloop=true]
+/// Body: straight RGBA pixels of the slides and graphics (everything above the media layer;
+/// the background, camera and media layer are drawn natively): w*h of them, or pw*ph covering
+/// only that part of the frame (even numbers), the rest being transparent.
 async fn overlay(State(s): State<SharedState>, Query(q): Query<OverlayQuery>, body: Bytes) -> Result<StatusCode, AppError> {
     let look_video = match (q.lv, q.lx, q.ly, q.lw, q.lh) {
         (Some(id), Some(x), Some(y), Some(w), Some(h)) => s.media.read().await.path(id).ok().map(|path| LookVideo {
@@ -157,7 +163,11 @@ async fn overlay(State(s): State<SharedState>, Query(q): Query<OverlayQuery>, bo
         }),
         _ => None,
     };
-    let overlay = tokio::task::spawn_blocking(move || Overlay::new(q.w, q.h, body.to_vec(), look_video))
+    let part = match (q.x, q.y, q.pw, q.ph) {
+        (Some(x), Some(y), Some(w), Some(h)) => Rect { x, y, w, h },
+        _ => Rect { x: 0, y: 0, w: q.w, h: q.h },
+    };
+    let overlay = tokio::task::spawn_blocking(move || Overlay::placed(q.w, q.h, part, body.to_vec(), look_video))
         .await
         .map_err(|e| AppError::Internal(e.to_string()))?
         .map_err(AppError::BadRequest)?;
