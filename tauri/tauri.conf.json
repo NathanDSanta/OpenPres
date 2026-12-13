@@ -25,6 +25,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "copyright": "Copyright (C) 2026 NathanDSanta",
+    "license": "GPL-3.0-or-later",
     "resources": {
       "manager-web/": "frontend/"
     },

@@ -2,6 +2,7 @@
 name = "openpres"
 version = "0.11.1"
 edition = "2021"
+license = "GPL-3.0-or-later"
 
 [lib]
 name = "openpres_lib"
