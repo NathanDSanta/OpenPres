@@ -74,7 +74,8 @@ function mergedPullRequests(repo, since) {
   for (const base of ["develop", "main"]) {
     for (let page = 1; page <= 10; page++) {
       const path = `repos/${repo}/pulls?state=closed&base=${base}&sort=updated&direction=desc&per_page=100&page=${page}`;
-      const batch = JSON.parse(execFileSync("gh", ["api", path], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
+      // A page of 100 pull requests is several MB: more than Node's default 1 MB buffer.
+      const batch = JSON.parse(execFileSync("gh", ["api", path], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 }));
       out.push(...batch);
       if (batch.length < 100 || batch.some((pr) => pr.updated_at < since)) break;
     }
