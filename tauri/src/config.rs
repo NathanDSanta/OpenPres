@@ -70,6 +70,14 @@ pub struct AppConfig {
     /// The church pays Soniox directly. Admin only; managers see it masked.
     #[serde(default)]
     pub speech_key: String,
+    /// The arrangement songs are presented with when they have no default of their own and
+    /// have an arrangement of this name (empty: the written order). Admin only.
+    #[serde(default = "default_arrangement")]
+    pub default_arrangement: String,
+}
+
+fn default_arrangement() -> String {
+    crate::presentation::NEW_ARRANGEMENT_NAME.into()
 }
 
 /// What the server is doing.
