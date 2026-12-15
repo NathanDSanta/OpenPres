@@ -44,6 +44,7 @@ async fn server_json(s: &SharedState) -> Value {
     let c = s.config.read().await;
     v["auto_update"] = json!(c.auto_update);
     v["beta_program"] = json!(c.beta_program);
+    v["default_arrangement"] = json!(c.default_arrangement);
     drop(c);
     v
 }
@@ -94,11 +95,19 @@ struct ServerUpdate {
     starts_with_computer: Option<bool>,
     auto_update: Option<bool>,
     beta_program: Option<bool>,
+    default_arrangement: Option<String>,
 }
 
 /// Admin: rename the server, start it with the computer, install updates by themselves, join
-/// the beta program.
+/// the beta program, name the arrangement songs are presented with.
 async fn put_server(State(s): State<SharedState>, Json(body): Json<ServerUpdate>) -> Result<Json<Value>, AppError> {
+    if let Some(name) = body.default_arrangement {
+        let mut c = s.config.write().await;
+        c.default_arrangement = name.trim().chars().take(60).collect();
+        c.save()?;
+        drop(c);
+        s.events.changed_topics(vec!["server".into()]);
+    }
     if let Some(name) = body.name {
         let mut c = s.config.write().await;
         c.server_name = name.trim().chars().take(60).collect();

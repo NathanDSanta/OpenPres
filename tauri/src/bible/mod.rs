@@ -116,6 +116,37 @@ pub fn normalize(text: &str) -> String {
     out
 }
 
+/// How well a verse (as kept in the search index: normalized, single spaces, a space at
+/// each end) matches the query's words (each " word"); lower is better. In order: the
+/// exact phrase as whole words, the exact phrase, every word as a whole word, then the
+/// smallest stretch holding all the words (from where each first appears), then the shorter
+/// verse.
+fn relevance(text: &str, tokens: &[String]) -> (u8, usize, usize) {
+    let phrase = tokens.concat();
+    let whole = |t: &str| text.contains(&format!("{t} "));
+    let tier = if whole(&phrase) {
+        0
+    } else if text.contains(&phrase) {
+        1
+    } else if tokens.iter().all(|t| whole(t)) {
+        2
+    } else {
+        3
+    };
+    if tier < 2 {
+        return (tier, 0, text.len());
+    }
+    let mut start = usize::MAX;
+    let mut end = 0;
+    for t in tokens {
+        if let Some(i) = text.find(t.as_str()) {
+            start = start.min(i);
+            end = end.max(i + t.len());
+        }
+    }
+    (tier, end.saturating_sub(start), text.len())
+}
+
 fn squash(text: &str) -> String {
     normalize(text).split_whitespace().collect::<Vec<_>>().join("")
 }
@@ -265,8 +296,9 @@ impl Bible {
 
     /// Verses containing every word of `query` (in any order, accents and punctuation
     /// ignored; each word may be the start of a longer word). Returns at most `limit`
-    /// hits in Bible order plus the total number of matches.
-    pub fn search(&self, query: &str, book: Option<&str>, limit: usize) -> (Vec<(Reference, String)>, usize) {
+    /// hits, in Bible order or (`by_relevance`) best match first, plus the total number of
+    /// matches.
+    pub fn search(&self, query: &str, book: Option<&str>, limit: usize, by_relevance: bool) -> (Vec<(Reference, String)>, usize) {
         let tokens: Vec<String> = normalize(query).split_whitespace().map(|t| format!(" {t}")).collect();
         if tokens.is_empty() {
             return (vec![], 0);
@@ -277,7 +309,9 @@ impl Bible {
                 for (c, chapter) in book.chapters.iter().enumerate() {
                     for (v, text) in chapter.iter().enumerate() {
                         if !text.is_empty() {
-                            out.push((b, c, v, format!(" {}", normalize(text))));
+                            let normal = normalize(text);
+                            let words: Vec<&str> = normal.split_whitespace().collect();
+                            out.push((b, c, v, format!(" {} ", words.join(" "))));
                         }
                     }
                 }
@@ -285,7 +319,7 @@ impl Bible {
             out
         });
         let book_index = book.and_then(|code| self.books.iter().position(|b| b.code.eq_ignore_ascii_case(code)));
-        let mut hits = Vec::new();
+        let mut found = Vec::new();
         let mut total = 0;
         for (b, c, v, text) in index {
             if book_index.is_some_and(|bi| bi != *b) {
@@ -293,12 +327,25 @@ impl Bible {
             }
             if tokens.iter().all(|t| text.contains(t.as_str())) {
                 total += 1;
-                if hits.len() < limit {
-                    let r = Reference { book: self.books[*b].code.clone(), chapter: c + 1, verse_start: v + 1, verse_end: v + 1 };
-                    hits.push((r, self.books[*b].chapters[*c][*v].clone()));
+                if by_relevance {
+                    found.push((relevance(text, &tokens), (*b, *c, *v)));
+                } else if found.len() < limit {
+                    found.push(((0, 0, 0), (*b, *c, *v)));
                 }
             }
         }
+        if by_relevance {
+            // Stable: equal scores keep Bible order.
+            found.sort_by_key(|(score, _)| *score);
+            found.truncate(limit);
+        }
+        let hits = found
+            .into_iter()
+            .map(|(_, (b, c, v))| {
+                let r = Reference { book: self.books[b].code.clone(), chapter: c + 1, verse_start: v + 1, verse_end: v + 1 };
+                (r, self.books[b].chapters[c][v].clone())
+            })
+            .collect();
         (hits, total)
     }
 
@@ -674,12 +721,32 @@ mod tests {
     #[test]
     fn searches_words_in_any_order_without_accents() {
         let es = bundled("rva");
-        let (hits, total) = es.search("mundo amo tal manera", None, 10);
+        let (hits, total) = es.search("mundo amo tal manera", None, 10, false);
         assert!(total >= 1);
         assert!(hits.iter().any(|(r, _)| r.book == "JHN" && r.chapter == 3 && r.verse_start == 16));
         let ro = bundled("vdc");
-        let (hits, _) = ro.search("pastorul domnul", None, 10);
+        let (hits, _) = ro.search("pastorul domnul", None, 10, false);
         assert!(hits.iter().any(|(r, _)| r.book == "PSA" && r.chapter == 23));
+    }
+
+    #[test]
+    fn orders_hits_by_relevance() {
+        let en = bundled("kjv");
+        let (in_order, total) = en.search("light of the world", None, 3, false);
+        let (best, total2) = en.search("light of the world", None, 3, true);
+        assert_eq!(total, total2);
+        assert!(total > 3);
+        // The verses with the exact phrase come first, wherever they are in the Bible.
+        let phrase = |hits: &[(Reference, String)]| hits.iter().filter(|(_, v)| v.to_lowercase().contains("light of the world")).count();
+        assert_eq!(phrase(&best), 3);
+        assert!(phrase(&in_order) < 3);
+
+        let t = |q: &str| normalize(q).split_whitespace().map(|w| format!(" {w}")).collect::<Vec<_>>();
+        let q = t("light world");
+        assert!(relevance(" the light of the world ", &q) > relevance(" the light world ", &q));
+        assert!(relevance(" lights of the world ", &q) > relevance(" world and light here ", &q));
+        assert!(relevance(" light a b c world ", &q) > relevance(" light b world ", &q));
+        assert!(relevance(" light world and more ", &q) > relevance(" light world ", &q));
     }
 
     #[test]

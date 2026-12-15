@@ -319,6 +319,11 @@ impl LibraryManager {
         Self::read_presentation(lib, id)
     }
 
+    /// The library a presentation is in.
+    pub fn library_of(&self, id: Uuid) -> Option<Uuid> {
+        self.locate(id).ok().map(|l| l.id)
+    }
+
     pub fn get_raw(&self, id: Uuid) -> Result<String, AppError> {
         let lib = self.locate(id)?;
         storage::read_text(&Self::pres_path(lib, id))

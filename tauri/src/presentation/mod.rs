@@ -16,6 +16,10 @@ pub const META_DESIGN: &str = "design"; // design UUID inside the theme
 /// Per-group design override: `design@Chorus: <design uuid>`.
 pub const META_GROUP_DESIGN_PREFIX: &str = "design@";
 
+/// The arrangement a song is presented with when none is asked for (see
+/// [`Presentation::presenting_arrangement`]).
+pub const META_ARRANGEMENT: &str = "arrangement";
+
 pub const DEFAULT_ARRANGEMENT: &str = "default";
 pub const NEW_ARRANGEMENT_NAME: &str = "main";
 
@@ -334,6 +338,27 @@ impl Presentation {
         }
     }
 
+    /// The arrangement to present when none is asked for: the song's own default
+    /// ([`META_ARRANGEMENT`]), else the arrangement called `general` (any case) if the song
+    /// has one, else None (the written order). A song whose default is `default` always
+    /// starts in the written order.
+    pub fn presenting_arrangement(&self, general: &str) -> Option<String> {
+        let named = |n: &str| self.arrangements.iter().find(|a| a.name.eq_ignore_ascii_case(n.trim())).map(|a| a.name.clone());
+        match self.metadata.get(META_ARRANGEMENT).map(|n| n.trim()) {
+            Some(DEFAULT_ARRANGEMENT) => return None,
+            Some(n) if !n.is_empty() => {
+                if let Some(found) = named(n) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+        if general.trim().is_empty() {
+            return None;
+        }
+        named(general)
+    }
+
     /// None or "default" -> the implicit arrangement; otherwise a stored one.
     pub fn find_arrangement(&self, name: Option<&str>) -> Result<Arrangement, AppError> {
         match name {
@@ -421,5 +446,27 @@ impl Presentation {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(metadata: &str) -> Presentation {
+        let text = format!("title: Invented song\n{metadata}###\n---Verse---\nOne\n---Chorus---\nTwo\n###\nmain: Chorus, Verse, Chorus\nLong: Verse, Chorus, Verse, Chorus\n");
+        parser::parse(Uuid::new_v4(), &text).unwrap()
+    }
+
+    #[test]
+    fn presents_the_songs_default_then_the_general_one() {
+        assert_eq!(song("").presenting_arrangement("main").as_deref(), Some("main"));
+        assert_eq!(song("").presenting_arrangement("MAIN").as_deref(), Some("main"));
+        assert_eq!(song("").presenting_arrangement("Sunday"), None);
+        assert_eq!(song("").presenting_arrangement(""), None);
+        assert_eq!(song("arrangement: Long\n").presenting_arrangement("main").as_deref(), Some("Long"));
+        assert_eq!(song("arrangement: default\n").presenting_arrangement("main"), None);
+        // A default that was deleted meanwhile: the general one.
+        assert_eq!(song("arrangement: Gone\n").presenting_arrangement("main").as_deref(), Some("main"));
     }
 }

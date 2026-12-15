@@ -4,6 +4,7 @@ use crate::{
     error::AppError,
     presentation::{
         library::Library, parser, Arrangement, Group, Presentation, PresentationSummary,
+        META_ARRANGEMENT,
     },
     state::SharedState,
 };
@@ -51,6 +52,7 @@ pub fn routes() -> Router<SharedState> {
             "/presentations/:id/arrangements/:name",
             put(set_arrangement).delete(delete_arrangement),
         )
+        .route("/presentations/:id/default-arrangement", put(set_default_arrangement))
 }
 #[derive(Deserialize)]
 struct NewLibrary {
@@ -270,6 +272,34 @@ async fn set_arrangement(
     p.set_arrangement(&name, body.order)?;
     libs.save_presentation(&mut p)?;
     Ok(Json(p.find_arrangement(Some(name.trim()))?))
+}
+
+#[derive(Deserialize)]
+struct DefaultArrangementBody {
+    /// An arrangement of the song ("default": the written order), or null for none of its own.
+    name: Option<String>,
+}
+
+/// PUT /presentations/:id/default-arrangement
+/// The arrangement the song is presented with when none is asked for.
+async fn set_default_arrangement(
+    State(s): State<SharedState>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<DefaultArrangementBody>,
+) -> Result<Json<Presentation>, AppError> {
+    let libs = s.libraries.write().await;
+    let mut p = libs.get_presentation(id)?;
+    match body.name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+        Some(name) => {
+            p.find_arrangement(Some(&name))?;
+            p.metadata.insert(META_ARRANGEMENT.into(), name);
+        }
+        None => {
+            p.metadata.remove(META_ARRANGEMENT);
+        }
+    }
+    libs.save_presentation(&mut p)?;
+    Ok(Json(p))
 }
 
 async fn delete_arrangement(
