@@ -51,6 +51,8 @@ struct LoadBody {
     /// Slide to start on (default 0), e.g. when double-clicking a slide.
     #[serde(default)]
     index: usize,
+    /// Shown from this playlist: the song is marked as sung there.
+    playlist_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -196,6 +198,11 @@ pub async fn load_presentation(
 
 async fn load(State(s): State<SharedState>, Json(body): Json<LoadBody>) -> Result<Json<Value>, AppError> {
     load_presentation(&s, body.presentation_id, body.arrangement, body.index).await?;
+    if let Some(playlist) = body.playlist_id {
+        if s.playlists.write().await.mark_sung(playlist, body.presentation_id).unwrap_or(false) {
+            s.events.changed_topics(vec!["playlists".into()]);
+        }
+    }
     Ok(Json(state_json(&s).await?))
 }
 

@@ -24,6 +24,8 @@ struct PlaylistBody {
     name: String,
     #[serde(default)]
     presentation_ids: Vec<Uuid>,
+    /// Absent: the marks stay as they are.
+    sung: Option<Vec<Uuid>>,
 }
 async fn list(State(s): State<SharedState>) -> Json<Vec<Playlist>> {
     Json(s.playlists.read().await.list().to_vec())
@@ -54,7 +56,7 @@ async fn update(
         .playlists
         .write()
         .await
-        .update(id, &body.name, body.presentation_ids)?;
+        .update(id, &body.name, body.presentation_ids, body.sung)?;
     Ok(Json(updated))
 }
 async fn delete_one(
