@@ -65,7 +65,18 @@ export function pullRequests(range, repo, list = mergedPullRequests) {
     console.warn(`Couldn't ask GitHub for the pull requests (${e.message}); reading the commit messages instead.`);
     return null;
   }
-  return pickPullRequests(prs, new Set(shas.map((l) => l.split(" ")[0])));
+  return pickPullRequests(prs, new Set(shas.map((l) => l.split(" ")[0])), released(range));
+}
+
+/**
+ * Commits of `range` that a release before it already has as cherry-picks (hotfixes are made
+ * with `git cherry-pick -x`, which writes "cherry picked from commit <sha>"). Their pull
+ * requests went out with that release, so they aren't listed again.
+ */
+export function released(range) {
+  const before = [].concat(range).flatMap((r) => (r.startsWith("^") ? [r.slice(1)] : r.includes("..") ? [r.split("..")[0]] : [])).filter(Boolean);
+  if (!before.length) return new Set();
+  return new Set([...git("log", "--format=%b", ...before).matchAll(/cherry picked from commit ([0-9a-f]{40})/g)].map((m) => m[1]));
 }
 
 /** Closed pull requests into develop and main, updated since `since` (newest first). */
@@ -85,9 +96,10 @@ function mergedPullRequests(repo, since) {
 
 /**
  * GitHub's pull requests -> the changes: merged ones whose last commit (or merge commit) is
- * among `shas` (all when not given), each once, oldest first.
+ * among `shas` (all when not given) and not among `done` (already released), each once, oldest
+ * first.
  */
-export function pickPullRequests(prs, shas) {
+export function pickPullRequests(prs, shas, done = new Set()) {
   const found = new Map();
   for (const pr of prs) {
     const into = pr.base?.ref;
@@ -95,6 +107,7 @@ export function pickPullRequests(prs, shas) {
     if (!pr.merged_at || (into !== "develop" && into !== "main")) continue;
     if (from === "develop" || from === "main") continue;
     if (shas && !shas.has(pr.head?.sha) && !shas.has(pr.merge_commit_sha)) continue;
+    if (done.has(pr.head?.sha) || done.has(pr.merge_commit_sha)) continue;
     found.set(pr.number, pr);
   }
   return [...found.values()]
@@ -110,10 +123,11 @@ export function pickPullRequests(prs, shas) {
 export function changes(range) {
   const sep = "\u001e";
   const raw = git("log", "--format=%H%x1f%cI%x1f%s%x1f%b" + sep, ...[].concat(range));
+  const done = released(range);
   const out = [];
   for (const entry of raw.split(sep)) {
     const [sha, date = null, subject = "", body = ""] = entry.trim().split("\u001f");
-    if (!sha) continue;
+    if (!sha || done.has(sha)) continue;
     const merge = /^Merge pull request #(\d+) from [^/\s]+\/(\S+)/.exec(subject);
     let number = null;
     let branch = null;
