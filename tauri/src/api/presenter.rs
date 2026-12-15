@@ -165,7 +165,9 @@ async fn get_state(State(s): State<SharedState>) -> Result<Json<Value>, AppError
 }
 
 /// Body: {"presentation_id": "...", "arrangement": "Long", "index": 0}
-/// The target layer comes from the presentation's `layer` metadata.
+/// The target layer comes from the presentation's `layer` metadata. Without an arrangement
+/// the song's default one is used (`Presentation::presenting_arrangement`); "default" is
+/// the written order.
 pub async fn load_presentation(
     s: &SharedState,
     presentation_id: Uuid,
@@ -174,7 +176,11 @@ pub async fn load_presentation(
 ) -> Result<(), AppError> {
     let p = s.libraries.read().await.get_presentation(presentation_id)?;
     let layer = p.layer()?;
-    let arrangement = arrangement.filter(|a| a != "default");
+    let arrangement = match arrangement {
+        Some(a) if a == "default" => None,
+        Some(a) => Some(a),
+        None => p.presenting_arrangement(&s.config.read().await.default_arrangement),
+    };
     let (arrangement, slides) = slides_of(&p, arrangement.as_deref())?;
     if slides.is_empty() {
         return Err(AppError::BadRequest("this presentation has no slides".into()));
