@@ -46,4 +46,4 @@ because they already mean something else.
 |---|---|---|
 | **Service** | A weekly or special service on the Services page; timers can count down to it. | event, meeting |
 | **Timer** | Counts down (from a length, to a time of day, or to a service) or up. | clock |
-| **Macro** | A list of steps that runs from a click, a shortcut or a Stream Deck key, or by itself some minutes before a service or when a presentation begins or ends. | action, script |
+| **Macro** | A list of steps that runs from a click, a shortcut or a Stream Deck key, or by itself some minutes before a service, when a presentation begins or ends, or when its first or last slide is shown. | action, script |

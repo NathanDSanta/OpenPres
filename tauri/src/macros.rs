@@ -134,6 +134,10 @@ pub enum TimerAction {
 pub enum PresentationEvent {
     Begins,
     Ends,
+    /// Its first slide is shown (when it goes live there, or when it comes back to it).
+    FirstSlide,
+    /// Its last slide is shown.
+    LastSlide,
 }
 
 /// When a macro starts by itself.
@@ -147,11 +151,13 @@ pub enum Trigger {
         #[serde(default)]
         minutes_before: u32,
     },
-    /// When a presentation goes live or comes off. No presentation: any song or
-    /// presentation on the slides layer.
+    /// When a presentation goes live, comes off, or shows its first or last slide. No
+    /// presentation: any of that library, or with no library any on the slides layer.
     Presentation {
         #[serde(default)]
         presentation_id: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        library_id: Option<Uuid>,
         when: PresentationEvent,
     },
 }
@@ -330,6 +336,9 @@ pub struct MacrosStatus {
     /// Macros running now.
     pub running: Vec<Uuid>,
     pub recent: Vec<RunRecord>,
+    /// Presentation triggers can name a library and wait for the first or last slide
+    /// (managers hide those choices from servers that don't say this).
+    pub slide_triggers: bool,
 }
 
 pub fn load_runs(path: PathBuf) -> Result<MacroRuns, AppError> {
@@ -347,7 +356,7 @@ impl MacroRuns {
     pub async fn status(&self) -> MacrosStatus {
         let mut running: Vec<Uuid> = self.running().keys().copied().collect();
         running.sort();
-        MacrosStatus { running, recent: self.doc.lock().await.value.recent.clone() }
+        MacrosStatus { running, recent: self.doc.lock().await.value.recent.clone(), slide_triggers: true }
     }
 
     async fn edit(&self, change: impl FnOnce(&mut RunsFile)) {
@@ -592,35 +601,53 @@ async fn check_services(state: &SharedState, since: Option<i64>, now: i64) {
     }
 }
 
+/// What is live on one presentation layer, and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct At {
+    id: Uuid,
+    index: usize,
+    total: usize,
+}
+
 /// What is live on the presentation layers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Live {
-    slides: Option<Uuid>,
-    announcements: Option<Uuid>,
+    slides: Option<At>,
+    announcements: Option<At>,
 }
 
 async fn live_now(state: &SharedState) -> Live {
     let p = state.presenter.read().await;
-    Live {
-        slides: p.slides.as_ref().map(|l| l.presentation_id),
-        announcements: p.announcements.as_ref().map(|l| l.presentation_id),
-    }
+    let at = |l: &crate::presenter::LiveState| At { id: l.presentation_id, index: l.slide_index, total: l.total_slides };
+    Live { slides: p.slides.as_ref().map(at), announcements: p.announcements.as_ref().map(at) }
 }
 
-/// What came off, then what went live: (presentation, event, on the slides layer).
+/// What came off, then what went live and which of its ends is shown:
+/// (presentation, event, on the slides layer).
 fn live_changes(before: Live, after: Live) -> Vec<(Uuid, PresentationEvent, bool)> {
     let mut out = Vec::new();
     for (b, a, slides) in [(before.slides, after.slides, true), (before.announcements, after.announcements, false)] {
-        if b != a {
-            out.extend(b.map(|id| (id, PresentationEvent::Ends, slides)));
-            out.extend(a.map(|id| (id, PresentationEvent::Begins, slides)));
+        let (b_id, a_id) = (b.map(|b| b.id), a.map(|a| a.id));
+        if b_id != a_id {
+            out.extend(b_id.map(|id| (id, PresentationEvent::Ends, slides)));
+            out.extend(a_id.map(|id| (id, PresentationEvent::Begins, slides)));
+        }
+        if let Some(a) = a {
+            if b.map_or(true, |b| b.id != a.id || b.index != a.index) {
+                if a.index == 0 {
+                    out.push((a.id, PresentationEvent::FirstSlide, slides));
+                }
+                if a.index + 1 == a.total {
+                    out.push((a.id, PresentationEvent::LastSlide, slides));
+                }
+            }
         }
     }
     out
 }
 
 async fn on_live_change(state: &SharedState, before: Live, after: Live) {
-    let wanted: Vec<(Uuid, Option<Uuid>, PresentationEvent)> = state
+    let wanted: Vec<(Uuid, Option<Uuid>, Option<Uuid>, PresentationEvent)> = state
         .macros
         .read()
         .await
@@ -629,7 +656,9 @@ async fn on_live_change(state: &SharedState, before: Live, after: Live) {
         .iter()
         .flat_map(|m| {
             m.triggers.iter().filter_map(move |t| match t {
-                Trigger::Presentation { presentation_id, when } => Some((m.id, *presentation_id, *when)),
+                Trigger::Presentation { presentation_id, library_id, when } => {
+                    Some((m.id, *presentation_id, *library_id, *when))
+                }
                 _ => None,
             })
         })
@@ -638,8 +667,22 @@ async fn on_live_change(state: &SharedState, before: Live, after: Live) {
         return;
     }
     for (id, event, slides) in live_changes(before, after) {
-        for (macro_id, presentation, when) in &wanted {
-            let matches = *when == event && presentation.map_or(slides, |p| p == id);
+        // Looked up once, only when a trigger asks for a library.
+        let mut library: Option<Option<Uuid>> = None;
+        for (macro_id, presentation, library_id, when) in &wanted {
+            if *when != event {
+                continue;
+            }
+            let matches = match (presentation, library_id) {
+                (Some(p), _) => *p == id,
+                (None, Some(l)) => {
+                    if library.is_none() {
+                        library = Some(state.libraries.read().await.library_of(id));
+                    }
+                    library == Some(Some(*l))
+                }
+                (None, None) => slides,
+            };
             if !matches {
                 continue;
             }
@@ -654,6 +697,8 @@ async fn on_live_change(state: &SharedState, before: Live, after: Live) {
             let why = match event {
                 PresentationEvent::Begins => format!("{title} went live"),
                 PresentationEvent::Ends => format!("{title} came off"),
+                PresentationEvent::FirstSlide => format!("{title} showed its first slide"),
+                PresentationEvent::LastSlide => format!("{title} showed its last slide"),
             };
             if let Err(e) = start(state, *macro_id, why).await {
                 tracing::debug!("a macro didn't start: {e}");
@@ -721,7 +766,8 @@ mod tests {
     fn presentations_come_off_before_the_next_goes_live() {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         let none = Live::default();
-        let on = |id| Live { slides: Some(id), announcements: None };
+        let at = |id, index| Some(At { id, index, total: 3 });
+        let on = |id| Live { slides: at(id, 1), announcements: None };
         assert_eq!(live_changes(none, on(a)), vec![(a, PresentationEvent::Begins, true)]);
         assert_eq!(
             live_changes(on(a), on(b)),
@@ -729,8 +775,40 @@ mod tests {
         );
         assert_eq!(live_changes(on(a), none), vec![(a, PresentationEvent::Ends, true)]);
         assert!(live_changes(on(a), on(a)).is_empty());
-        let ann = Live { slides: Some(a), announcements: Some(b) };
+        let ann = Live { slides: at(a, 1), announcements: at(b, 1) };
         assert_eq!(live_changes(on(a), ann), vec![(b, PresentationEvent::Begins, false)]);
+    }
+
+    #[test]
+    fn the_first_and_last_slides_are_noticed_when_they_are_shown() {
+        use PresentationEvent::*;
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let slide = |id, index| Live { slides: Some(At { id, index, total: 3 }), announcements: None };
+        assert_eq!(live_changes(Live::default(), slide(a, 0)), vec![(a, Begins, true), (a, FirstSlide, true)]);
+        assert!(live_changes(slide(a, 0), slide(a, 1)).is_empty());
+        assert_eq!(live_changes(slide(a, 1), slide(a, 2)), vec![(a, LastSlide, true)]);
+        assert_eq!(live_changes(slide(a, 2), slide(a, 0)), vec![(a, FirstSlide, true)]);
+        assert_eq!(
+            live_changes(slide(a, 2), slide(b, 2)),
+            vec![(a, Ends, true), (b, Begins, true), (b, LastSlide, true)]
+        );
+        let one = Live { slides: None, announcements: Some(At { id: b, index: 0, total: 1 }) };
+        assert_eq!(
+            live_changes(Live::default(), one),
+            vec![(b, Begins, false), (b, FirstSlide, false), (b, LastSlide, false)]
+        );
+    }
+
+    #[test]
+    fn old_presentation_triggers_still_load() {
+        let t: Trigger = serde_json::from_str(r#"{"type":"presentation","when":"ends"}"#).unwrap();
+        assert_eq!(t, Trigger::Presentation { presentation_id: None, library_id: None, when: PresentationEvent::Ends });
+        let t: Trigger =
+            serde_json::from_str(r#"{"type":"presentation","library_id":"7d8f0c1e-1111-4b8e-9a5e-2c3d4e5f6a7b","when":"last_slide"}"#)
+                .unwrap();
+        assert!(matches!(t, Trigger::Presentation { library_id: Some(_), when: PresentationEvent::LastSlide, .. }));
+        let back = serde_json::to_value(Trigger::Presentation { presentation_id: None, library_id: None, when: PresentationEvent::Begins }).unwrap();
+        assert!(back.get("library_id").is_none());
     }
 
     #[test]
