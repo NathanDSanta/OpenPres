@@ -204,6 +204,8 @@ struct SearchQuery {
     bible: Option<String>,
     book: Option<String>,
     limit: Option<usize>,
+    /// "relevance": best matches first instead of Bible order.
+    order: Option<String>,
 }
 
 /// Keyword search: every word must appear, in any order; accents and punctuation do not
@@ -217,8 +219,9 @@ async fn search(State(s): State<SharedState>, Query(q): Query<SearchQuery>) -> R
         }
     };
     let limit = q.limit.unwrap_or(100).min(500);
+    let by_relevance = q.order.as_deref() == Some("relevance");
     let (hits, total) = tokio::task::spawn_blocking(move || {
-        let (hits, total) = bible.search(&q.q, q.book.as_deref(), limit);
+        let (hits, total) = bible.search(&q.q, q.book.as_deref(), limit, by_relevance);
         let hits: Vec<Value> = hits
             .into_iter()
             .map(|(r, text)| json!({ "label": bible.format_reference(&r), "reference": r, "text": text }))
@@ -227,7 +230,9 @@ async fn search(State(s): State<SharedState>, Query(q): Query<SearchQuery>) -> R
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?;
-    Ok(Json(json!({ "hits": hits, "total": total })))
+    // "order" also tells managers that this server can order by relevance.
+    let order = if by_relevance { "relevance" } else { "bible" };
+    Ok(Json(json!({ "hits": hits, "total": total, "order": order })))
 }
 
 /// What is live on the Bible layer, as passages in every selected version.
