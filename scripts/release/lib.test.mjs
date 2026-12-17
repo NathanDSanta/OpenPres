@@ -5,7 +5,15 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, pullRequestBump, readiness, rulesFromEnv, stableBump, versionForms } from "./lib.mjs";
+import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, pullRequestBump, readiness, rulesFromEnv, stableBump, titleBump, versionForms } from "./lib.mjs";
+
+test("a release pull request can ask for a major release", () => {
+  assert.equal(titleBump("Release v1.0.0", "v0.12.0"), "major");
+  assert.equal(titleBump("Release v0.13.0", "v0.12.0"), "");
+  assert.equal(titleBump("Release v3.0.0", "v1.4.2"), "", "only the next major");
+  assert.equal(titleBump(undefined, "v0.12.0"), "");
+  assert.equal(pullRequestBump([], "develop", titleBump("Release v1.0.0", "v0.12.0")), "major");
+});
 
 test("titles", () => {
   assert.deepEqual(parseTitle("feat(stream)!: New thing"), { type: "feat", scope: "stream", breaking: true, text: "New thing" });
@@ -287,6 +295,8 @@ test("plan.mjs through betas, a release and a hotfix", () => {
     g("checkout", "-q", "main");
     g("merge", "-q", "--no-ff", "develop", "-m", "Merge pull request #91 from o/develop", "-m", "Release v1.0.0");
     assert.equal(run("stable", { BUMP: "major" }).version, "1.0.0");
+    assert.equal(run("stable").version, "1.0.0", "a release PR titled Release v1.0.0 asks for it");
+    g("commit", "-q", "--allow-empty", "--amend", "-m", "Merge pull request #91 from o/develop", "-m", "Release v0.8.0");
     assert.equal(run("stable").version, "0.8.0");
   } finally {
     rmSync(dir, { recursive: true, force: true });
