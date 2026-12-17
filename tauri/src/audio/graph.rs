@@ -357,6 +357,34 @@ mod tests {
     }
 
     #[test]
+    fn inputs_add_up_at_their_gains_and_each_output_has_its_volume() {
+        let graph = Graph::default();
+        let mic = Node::new(Uuid::new_v4(), 5, 0.5, false);
+        let keys = Node::new(Uuid::new_v4(), 5, 0.25, false);
+        let pa = Node::new(Uuid::new_v4(), 5, 1.0, false);
+        let rec = Node::new(Uuid::new_v4(), 5, 0.5, false);
+        for p in [&mic, &keys] {
+            graph.add_producer(p.clone());
+        }
+        for c in [&pa, &rec] {
+            graph.add_consumer(c.clone());
+        }
+        let n = PREFILL_FRAMES * 2 + 8;
+        mic.produce(&mut vec![1.0f32; n]);
+        keys.produce(&mut vec![1.0f32; n]);
+        let mut out = vec![0f32; 8];
+        pa.consume(&mut out);
+        assert!(out.iter().all(|s| (*s - 0.75).abs() < 1e-6), "{out:?}");
+        rec.consume(&mut out);
+        assert!(out.iter().all(|s| (*s - 0.375).abs() < 1e-6), "{out:?}");
+        // The bus' mute silences every output.
+        graph.buses.set(5, 1.0, true);
+        mic.produce(&mut vec![1.0f32; 8]);
+        pa.consume(&mut out);
+        assert!(out.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
     fn mute_and_gain_apply() {
         let graph = Graph::default();
         let p = Node::new(Uuid::new_v4(), 1, 0.5, false);
