@@ -1,4 +1,5 @@
 use crate::{
+    audio::config::OutputKind,
     compositor::{CameraSource, LookVideo, Overlay},
     encoders::{self, Encoder},
     error::AppError,
@@ -60,16 +61,29 @@ async fn get_settings(State(s): State<SharedState>) -> Json<Value> {
 /// Body: StreamSettings. A `stream_key` that is still the masked value keeps the old key.
 async fn put_settings(State(s): State<SharedState>, Json(mut body): Json<StreamSettings>) -> Result<Json<Value>, AppError> {
     body.validate()?;
-    let mut doc = s.stream.settings.lock().unwrap();
-    if body.stream_key.contains('•') {
-        body.stream_key = doc.value.stream_key.clone();
+    let (reply, moved) = {
+        let mut doc = s.stream.settings.lock().unwrap();
+        if body.stream_key.contains('•') {
+            body.stream_key = doc.value.stream_key.clone();
+        }
+        if body.captions_url.contains('•') {
+            body.captions_url = doc.value.captions_url.clone();
+        }
+        body.captions_url = body.captions_url.trim().to_string();
+        let moved = (doc.value.bus != body.bus).then_some(body.bus);
+        doc.replace(body)?;
+        (settings_json(&doc.value), moved)
+    };
+    // Choosing the stream's bus here moves the bus outputs that are the stream and the
+    // recording (the Audio page shows them).
+    if let Some(bus) = moved {
+        super::audio::reroute(&s, |c| {
+            let stream = c.move_app_output(OutputKind::Stream, bus);
+            c.move_app_output(OutputKind::Recording, bus) | stream
+        })
+        .await?;
     }
-    if body.captions_url.contains('•') {
-        body.captions_url = doc.value.captions_url.clone();
-    }
-    body.captions_url = body.captions_url.trim().to_string();
-    doc.replace(body)?;
-    Ok(Json(settings_json(&doc.value)))
+    Ok(Json(reply))
 }
 
 /// What the stream is doing, and the captions sent to YouTube (`captions`).

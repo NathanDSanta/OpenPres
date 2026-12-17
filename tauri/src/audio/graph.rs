@@ -82,12 +82,25 @@ impl Ring {
     }
 }
 
-/// Per-bus fader, mute and post-fader meters (index 1-16; 0 is unused).
+/// Per-bus fader, mute and post-fader meters (index 1-16; 0 is unused), and where the app's
+/// own inputs and outputs are: the media player's gain on each bus, the phones' volume on each
+/// bus, and the bus and volume of the stream and of the recording (bus 0 = none).
 pub struct BusMix {
     gain: [AtomicF32; 17],
     muted: [AtomicBool; 17],
     peak_l: [AtomicF32; 17],
     peak_r: [AtomicF32; 17],
+    media: [AtomicF32; 17],
+    phones: [AtomicF32; 17],
+    stream: (AtomicU8, AtomicF32),
+    recording: (AtomicU8, AtomicF32),
+}
+
+/// One of the app's outputs that takes one bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppOutput {
+    Stream,
+    Recording,
 }
 
 impl Default for BusMix {
@@ -97,6 +110,10 @@ impl Default for BusMix {
             muted: std::array::from_fn(|_| AtomicBool::new(false)),
             peak_l: std::array::from_fn(|_| AtomicF32::new(0.0)),
             peak_r: std::array::from_fn(|_| AtomicF32::new(0.0)),
+            media: std::array::from_fn(|_| AtomicF32::new(0.0)),
+            phones: std::array::from_fn(|_| AtomicF32::new(0.0)),
+            stream: (AtomicU8::new(0), AtomicF32::new(0.0)),
+            recording: (AtomicU8::new(0), AtomicF32::new(0.0)),
         }
     }
 }
@@ -116,6 +133,42 @@ impl BusMix {
         } else {
             self.gain[i].get()
         }
+    }
+    /// The media player's gain on bus `bus` (0 when the bus has no Media input).
+    pub fn media(&self, bus: u8) -> f32 {
+        self.media.get(bus as usize).map(|g| g.get()).unwrap_or(0.0)
+    }
+    /// The phones' volume on bus `bus` (0 when the bus has no Phones output).
+    pub fn phones(&self, bus: u8) -> f32 {
+        self.phones.get(bus as usize).map(|g| g.get()).unwrap_or(0.0)
+    }
+    /// Linear gains, `None` for a bus without that input or output.
+    pub fn set_media(&self, bus: u8, gain: Option<f32>) {
+        if let Some(g) = self.media.get(bus as usize) {
+            g.set(gain.unwrap_or(0.0));
+        }
+    }
+    pub fn set_phones(&self, bus: u8, gain: Option<f32>) {
+        if let Some(g) = self.phones.get(bus as usize) {
+            g.set(gain.unwrap_or(0.0));
+        }
+    }
+    /// The bus (0: none) and volume of the stream or the recording.
+    pub fn app(&self, which: AppOutput) -> (u8, f32) {
+        let (bus, gain) = match which {
+            AppOutput::Stream => &self.stream,
+            AppOutput::Recording => &self.recording,
+        };
+        (bus.load(Ordering::Relaxed), gain.get())
+    }
+    pub fn set_app(&self, which: AppOutput, route: Option<(u8, f32)>) {
+        let (bus, gain) = match which {
+            AppOutput::Stream => &self.stream,
+            AppOutput::Recording => &self.recording,
+        };
+        let (b, g) = route.unwrap_or((0, 0.0));
+        bus.store(b, Ordering::Relaxed);
+        gain.set(g);
     }
     fn raise(&self, bus: u8, l: f32, r: f32) {
         let i = bus as usize;
@@ -141,6 +194,8 @@ pub struct Node {
     peak_r: AtomicF32,
     rings: RwLock<Vec<Arc<Ring>>>,
     mix: OnceLock<Arc<BusMix>>,
+    /// The media player's: also takes the gain of its bus' Media input.
+    media: AtomicBool,
 }
 
 impl Node {
@@ -154,7 +209,17 @@ impl Node {
             peak_r: AtomicF32::new(0.0),
             rings: RwLock::new(vec![]),
             mix: OnceLock::new(),
+            media: AtomicBool::new(false),
         })
+    }
+    /// A node of the media player.
+    pub fn media(id: Uuid, bus: u8, gain: f32) -> Arc<Self> {
+        let node = Self::new(id, bus, gain, false);
+        node.media.store(true, Ordering::Relaxed);
+        node
+    }
+    pub fn is_media(&self) -> bool {
+        self.media.load(Ordering::Relaxed)
     }
     pub fn bus(&self) -> u8 {
         self.bus.load(Ordering::Relaxed)
@@ -192,7 +257,10 @@ impl Node {
 
     /// Producer side: applies gain, meters, and sends the block to every connected consumer.
     pub fn produce(&self, stereo: &mut [f32]) {
-        let gain = self.effective_gain();
+        let mut gain = self.effective_gain();
+        if self.is_media() {
+            gain *= self.mix.get().map(|m| m.media(self.bus())).unwrap_or(1.0);
+        }
         if gain != 1.0 {
             for s in stereo.iter_mut() {
                 *s *= gain;
@@ -269,6 +337,16 @@ impl Graph {
                 self.rewire();
             }
         }
+    }
+    /// Peaks of the media player's nodes on bus `bus` since the last call.
+    pub fn media_peaks(&self, bus: u8) -> (f32, f32) {
+        self.producers
+            .read()
+            .unwrap()
+            .values()
+            .filter(|n| n.is_media() && n.bus() == bus)
+            .map(|n| n.take_peaks())
+            .fold((0.0, 0.0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
     }
     /// Peaks of every node, keyed by id.
     pub fn take_peaks(&self) -> HashMap<Uuid, (f32, f32)> {
@@ -382,6 +460,26 @@ mod tests {
         mic.produce(&mut vec![1.0f32; 8]);
         pa.consume(&mut out);
         assert!(out.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn media_sounds_on_buses_with_a_media_input_at_its_gain() {
+        let graph = Graph::default();
+        let media = Node::media(Uuid::new_v4(), 4, 1.0);
+        let out = Node::new(Uuid::new_v4(), 4, 1.0, false);
+        graph.add_producer(media.clone());
+        graph.add_consumer(out.clone());
+        let n = PREFILL_FRAMES * 2 + 8;
+        // No Media input on bus 4: silent.
+        media.produce(&mut vec![1.0f32; n]);
+        assert_eq!(graph.media_peaks(4).0, 0.0);
+        out.consume(&mut vec![0f32; n]);
+        graph.buses.set_media(4, Some(0.5));
+        let mut block = vec![0f32; 8];
+        media.produce(&mut vec![1.0f32; n]);
+        out.consume(&mut block);
+        assert!(block.iter().all(|s| (*s - 0.5).abs() < 1e-6), "{block:?}");
+        assert!((graph.media_peaks(4).0 - 0.5).abs() < 1e-6);
     }
 
     #[test]

@@ -15,6 +15,8 @@ const TIMESTAMP_SCALE_NS: u64 = 1_000_000_000 / TICKS_PER_SECOND as u64;
 
 pub const VIDEO_TRACK: u8 = 1;
 pub const AUDIO_TRACK: u8 = 2;
+/// A second sound (the recording's, when it differs from the stream's).
+pub const SECOND_AUDIO_TRACK: u8 = 3;
 
 /// Pixel layouts of the video track, as the four-character codes ffmpeg's demuxer knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub struct TrackInfo {
     pub pixel_format: PixelFormat,
     pub sample_rate: u32,
     pub channels: u8,
+    /// 1, or 2 for a second sound track.
+    pub audio_tracks: u8,
 }
 
 fn vint_size(n: u64) -> Vec<u8> {
@@ -123,22 +127,28 @@ pub fn header(t: &TrackInfo) -> Vec<u8> {
             ),
         ],
     );
-    let audio = master(
-        0xAE,
-        &[
-            uint(0xD7, AUDIO_TRACK as u64),
-            uint(0x73C5, 2),
-            uint(0x83, 2),
-            uint(0x9C, 0),
-            string(0x86, "A_PCM/INT/LIT"),
-            master(0xE1, &[float(0xB5, t.sample_rate as f64), uint(0x9F, t.channels as u64), uint(0x6264, 16)]),
-        ],
-    );
+    let audio = |number: u8| {
+        master(
+            0xAE,
+            &[
+                uint(0xD7, number as u64),
+                uint(0x73C5, number as u64),
+                uint(0x83, 2),
+                uint(0x9C, 0),
+                string(0x86, "A_PCM/INT/LIT"),
+                master(0xE1, &[float(0xB5, t.sample_rate as f64), uint(0x9F, t.channels as u64), uint(0x6264, 16)]),
+            ],
+        )
+    };
+    let mut tracks = vec![video, audio(AUDIO_TRACK)];
+    if t.audio_tracks > 1 {
+        tracks.push(audio(SECOND_AUDIO_TRACK));
+    }
     let mut out = ebml;
     out.extend(id_bytes(0x1853_8067)); // Segment
     out.extend(UNKNOWN_SIZE);
     out.extend(info);
-    out.extend(master(0x1654_AE6B, &[video, audio])); // Tracks
+    out.extend(master(0x1654_AE6B, &tracks)); // Tracks
     out
 }
 
@@ -214,7 +224,7 @@ const MAX_WAITING_FRAMES: usize = 4;
 #[derive(Default)]
 struct Waiting {
     video: VecDeque<(i64, Arc<Vec<u8>>)>,
-    audio: VecDeque<(i64, Vec<u8>)>,
+    audio: VecDeque<(i64, u8, Vec<u8>)>,
     closed: bool,
 }
 
@@ -241,10 +251,11 @@ impl Feed {
         !skipped
     }
 
-    pub fn audio(&self, ticks: i64, pcm: Vec<u8>) {
+    /// Queues sound for `track` (AUDIO_TRACK or SECOND_AUDIO_TRACK).
+    pub fn audio(&self, track: u8, ticks: i64, pcm: Vec<u8>) {
         let mut w = self.waiting.lock().unwrap();
         if !w.closed {
-            w.audio.push_back((ticks, pcm));
+            w.audio.push_back((ticks, track, pcm));
             self.ready.notify_one();
         }
     }
@@ -278,7 +289,7 @@ impl Feed {
                     out.block(VIDEO_TRACK, ticks, &frame)?;
                     written();
                 }
-                Err((ticks, pcm)) => out.block(AUDIO_TRACK, ticks, &pcm)?,
+                Err((ticks, track, pcm)) => out.block(track, ticks, &pcm)?,
             }
         }
     }
@@ -298,7 +309,7 @@ mod tests {
 
     #[test]
     fn clusters_start_when_blocks_drift_away() {
-        let tracks = TrackInfo { width: 4, height: 2, fps: 30, pixel_format: PixelFormat::Rgb24, sample_rate: 48_000, channels: 2 };
+        let tracks = TrackInfo { width: 4, height: 2, fps: 30, pixel_format: PixelFormat::Rgb24, sample_rate: 48_000, channels: 2, audio_tracks: 1 };
         let mut w = Writer::new(Vec::new(), &tracks).unwrap();
         w.block(VIDEO_TRACK, 0, &[0; 24]).unwrap();
         w.block(AUDIO_TRACK, 100, &[0; 8]).unwrap();
@@ -314,13 +325,13 @@ mod tests {
     fn the_feed_writes_in_time_order_and_skips_when_full() {
         let feed = Feed::default();
         let frame = Arc::new(vec![1u8; 24]);
-        feed.audio(5, vec![0; 4]);
+        feed.audio(AUDIO_TRACK, 5, vec![0; 4]);
         for t in [10, 20, 30, 40] {
             assert!(feed.video(t, frame.clone()));
         }
         // The encoder is behind: the oldest waiting frame makes room.
         assert!(!feed.video(50, frame.clone()));
-        feed.audio(25, vec![0; 4]);
+        feed.audio(AUDIO_TRACK, 25, vec![0; 4]);
         feed.close();
         struct Record(Vec<(u8, i64)>);
         impl Blocks for Record {
@@ -344,7 +355,7 @@ mod tests {
     #[ignore]
     fn ffprobe_reads_it() {
         use std::process::{Command, Stdio};
-        let tracks = TrackInfo { width: 64, height: 36, fps: 30, pixel_format: PixelFormat::I420, sample_rate: 48_000, channels: 2 };
+        let tracks = TrackInfo { width: 64, height: 36, fps: 30, pixel_format: PixelFormat::I420, sample_rate: 48_000, channels: 2, audio_tracks: 2 };
         let mut child = Command::new("ffprobe")
             .args(["-v", "error", "-f", "matroska", "-i", "pipe:0", "-show_entries", "stream=codec_name,pix_fmt,width,height,sample_rate,channels:packet=stream_index,pts_time", "-of", "compact"])
             .stdin(Stdio::piped())
@@ -358,12 +369,13 @@ mod tests {
             for i in 0..90i64 {
                 w.block(VIDEO_TRACK, ticks_of_ms(i as f64 * 1000.0 / 30.0), &frame).unwrap();
                 w.block(AUDIO_TRACK, ticks_of_ms(i as f64 * 1000.0 / 30.0), &pcm).unwrap();
+                w.block(SECOND_AUDIO_TRACK, ticks_of_ms(i as f64 * 1000.0 / 30.0), &pcm).unwrap();
             }
         }
         let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
         println!("{out}");
         assert!(out.contains("codec_name=rawvideo|width=64|height=36|pix_fmt=yuv420p"), "{out}");
-        assert!(out.contains("codec_name=pcm_s16le|sample_rate=48000|channels=2"), "{out}");
+        assert_eq!(out.matches("codec_name=pcm_s16le|sample_rate=48000|channels=2").count(), 2, "two sound tracks: {out}");
         assert!(out.contains("pts_time=2.966700"), "the last frame keeps its time: {out}");
     }
 }

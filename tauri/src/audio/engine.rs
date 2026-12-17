@@ -11,9 +11,9 @@
 //! with the rest of the system instead of being taken over through raw ALSA.
 
 use super::{
-    config::{input_node_id, output_node_id, AudioConfig, ChannelMode, DeviceTap},
+    config::{input_node_id, output_node_id, AudioConfig, ChannelMode, DeviceTap, InputKind, OutputKind},
     db_to_gain,
-    graph::{Graph, Node},
+    graph::{AppOutput, Graph, Node},
     listen::Feeds,
     resample::Resampler,
     ENGINE_RATE,
@@ -135,10 +135,10 @@ impl AudioEngine {
         let mut t = Vec::new();
         for (i, bus) in config.buses.iter().enumerate() {
             let n = i as u8 + 1;
-            for input in &bus.inputs {
+            for input in bus.inputs.iter().filter(|i| i.kind == InputKind::Device) {
                 t.push((n, Side::Input, input.tap.clone()));
             }
-            for output in &bus.outputs {
+            for output in bus.outputs.iter().filter(|o| o.kind == OutputKind::Device) {
                 t.push((n, Side::Output, output.tap.clone()));
             }
         }
@@ -146,10 +146,16 @@ impl AudioEngine {
     }
 
     fn apply_levels(&self, config: &AudioConfig) {
+        for (kind, which) in [(OutputKind::Stream, AppOutput::Stream), (OutputKind::Recording, AppOutput::Recording)] {
+            self.graph.buses.set_app(which, config.app_output(kind).map(|(bus, v)| (bus, db_to_gain(v))));
+        }
         for (i, bus) in config.buses.iter().enumerate() {
             let n = i as u8 + 1;
             // The bus itself only mutes; inputs and outputs have their own levels.
             self.graph.buses.set(n, 1.0, bus.muted);
+            // The app's own inputs and outputs.
+            self.graph.buses.set_media(n, bus.media().map(|i| db_to_gain(i.gain_db)));
+            self.graph.buses.set_phones(n, bus.output(OutputKind::Phones).map(|o| db_to_gain(o.volume_db)));
             for (k, input) in bus.inputs.iter().enumerate() {
                 if let Some(node) = self.graph.producer(input_node_id(n, k)) {
                     node.set_gain(db_to_gain(input.gain_db));
@@ -269,7 +275,7 @@ fn apply_config(
     for (i, bus) in config.buses.iter().enumerate() {
         let n = i as u8 + 1;
         // Each input is its own producer (with its gain): the bus adds them up.
-        for (k, input) in bus.inputs.iter().enumerate() {
+        for (k, input) in bus.inputs.iter().enumerate().filter(|(_, i)| i.kind == InputKind::Device) {
             let id = input_node_id(n, k);
             if graph.producer(id).is_none() {
                 graph.add_producer(Node::new(id, n, db_to_gain(input.gain_db), false));
@@ -278,7 +284,7 @@ fn apply_config(
             wanted.entry((Side::Input, input.tap.device_id.clone())).or_default().push((n, k, &input.tap));
         }
         // Each output of the bus is its own consumer: every one gets the whole mix, at its volume.
-        for (k, output) in bus.outputs.iter().enumerate() {
+        for (k, output) in bus.outputs.iter().enumerate().filter(|(_, o)| o.kind == OutputKind::Device) {
             let id = output_node_id(n, k);
             if graph.consumer(id).is_none() {
                 graph.add_consumer(Node::new(id, n, db_to_gain(output.volume_db), false));
@@ -631,7 +637,7 @@ mod tests {
     }
 
     fn out(tap: DeviceTap) -> BusOutput {
-        BusOutput { tap, volume_db: 0.0 }
+        BusOutput { tap, volume_db: 0.0, kind: Default::default() }
     }
 
     /// PulseAudio's playback streams: the sink each plays on, by stream index.

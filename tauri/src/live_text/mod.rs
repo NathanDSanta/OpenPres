@@ -290,7 +290,7 @@ async fn write(s: SharedState, job: Job) {
     loop {
         let session = async {
             let format = Format::new(16_000, true).map_err(|e| e.to_string())?;
-            let audio = s.audio.feeds.listen(job.bus, format).map_err(|e| e.to_string())?;
+            let audio = s.audio.feeds.listen_for_speech(job.bus, format).map_err(|e| e.to_string())?;
             s.live_text.set_state(&job.track, TextState { running: true, problem: None, bus: Some(job.bus) });
             soniox::session(&job, audio, &s.live_text).await
         };
