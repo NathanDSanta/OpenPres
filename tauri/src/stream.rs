@@ -119,6 +119,38 @@ impl StreamSettings {
     }
 }
 
+/// The least YouTube asks for (kbit/s, H.264) at this size and frame rate, from its help page
+/// "Choose live encoder settings, bitrates, and resolutions". Below it YouTube Studio warns
+/// that the bitrate is low.
+pub fn youtube_minimum_kbps(width: u32, height: u32, fps: u32) -> u32 {
+    // The short side: a portrait 1080 × 1920 stream is 1080p too.
+    let lines = width.min(height);
+    let fast = fps > 30;
+    match lines {
+        2160.. => if fast { 14_000 } else { 11_000 },
+        1440.. => if fast { 8_000 } else { 7_000 },
+        1080.. => if fast { 6_000 } else { 5_000 },
+        720.. => 3_000,
+        _ => 400,
+    }
+}
+
+fn sends_to_youtube(rtmp_url: &str) -> bool {
+    rtmp_url.to_ascii_lowercase().contains(".youtube.com")
+}
+
+impl StreamSettings {
+    /// The video bitrate sent: the one set, raised to YouTube's minimum when streaming there
+    /// (settings saved before, or with a size changed since).
+    pub fn sent_video_kbps(&self, streaming: bool) -> u32 {
+        if streaming && sends_to_youtube(&self.rtmp_url) {
+            self.video_kbps.max(youtube_minimum_kbps(self.width, self.height, self.fps))
+        } else {
+            self.video_kbps
+        }
+    }
+}
+
 /// What the main window must draw while the stream runs.
 #[derive(Debug, Clone, Serialize)]
 pub struct StreamVideo {
@@ -265,9 +297,20 @@ impl StreamManager {
         };
 
         let channels: u8 = if settings.mono { 1 } else { 2 };
+        let kbps = settings.sent_video_kbps(rtmp);
+        if kbps != settings.video_kbps {
+            tracing::info!(
+                target: "ffmpeg",
+                "{} kbps is below YouTube's minimum for {}x{} {} fps: sending {kbps} kbps",
+                settings.video_kbps,
+                settings.width,
+                settings.height,
+                settings.fps,
+            );
+        }
         let params = encoders::Params {
             fps: settings.fps,
-            kbps: settings.video_kbps,
+            kbps,
             constant: rtmp,
             preset: settings.x264_preset.clone(),
             filler: rtmp && encoders::filler(ffmpeg, encoder),
@@ -317,7 +360,7 @@ impl StreamManager {
             settings.width,
             settings.height,
             settings.fps,
-            settings.video_kbps,
+            kbps,
             encoder.label(),
             hide_key(&format!("{cmd:?}")),
         );
@@ -656,6 +699,45 @@ mod tests {
         assert!(std::fs::metadata(&live).unwrap().len() > 0);
         assert!(std::fs::metadata(&file).unwrap().len() > 0);
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn youtube_minimums_follow_size_and_frame_rate() {
+        use super::youtube_minimum_kbps as min;
+        assert_eq!(min(1280, 720, 30), 3000);
+        assert_eq!(min(1280, 720, 60), 3000);
+        assert_eq!(min(1920, 1080, 30), 5000);
+        assert_eq!(min(1920, 1080, 25), 5000);
+        assert_eq!(min(1920, 1080, 60), 6000);
+        assert_eq!(min(1080, 1920, 30), 5000);
+        assert_eq!(min(2560, 1440, 30), 7000);
+        assert_eq!(min(2560, 1440, 50), 8000);
+        assert_eq!(min(3840, 2160, 30), 11_000);
+        assert_eq!(min(3840, 2160, 60), 14_000);
+        assert_eq!(min(854, 480, 30), 400);
+    }
+
+    #[test]
+    fn a_low_bitrate_is_raised_only_for_youtube() {
+        let s = |url: &str, kbps: u32| super::StreamSettings {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            video_kbps: kbps,
+            rtmp_url: url.into(),
+            ..Default::default()
+        };
+        let youtube = "rtmp://a.rtmp.youtube.com/live2";
+        assert_eq!(s(youtube, 4500).sent_video_kbps(true), 5000);
+        assert_eq!(s("rtmps://a.rtmps.youtube.com:443/live2", 4500).sent_video_kbps(true), 5000);
+        assert_eq!(s("rtmp://b.rtmp.youtube.com/live2?backup=1", 2000).sent_video_kbps(true), 5000);
+        // Higher stays as set; recording only, or another service, are as set.
+        assert_eq!(s(youtube, 8000).sent_video_kbps(true), 8000);
+        assert_eq!(s(youtube, 4500).sent_video_kbps(false), 4500);
+        assert_eq!(s("rtmp://live.twitch.tv/app", 2500).sent_video_kbps(true), 2500);
+        // The default (720p30, 4500) is already above YouTube's minimum.
+        let default = super::StreamSettings::default();
+        assert_eq!(default.sent_video_kbps(true), default.video_kbps);
     }
 
     #[test]
