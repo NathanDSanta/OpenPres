@@ -120,7 +120,8 @@ impl MediaPlayer {
         let node = match self.graph.producer(id) {
             Some(node) => node,
             None => {
-                let node = Node::new(id, state.bus, 1.0, false);
+                // Sounds on buses with a Media input, at its gain (audio::graph).
+                let node = Node::media(id, state.bus, 1.0);
                 self.graph.add_producer(node.clone());
                 node
             }

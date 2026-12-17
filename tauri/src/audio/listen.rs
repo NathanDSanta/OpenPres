@@ -3,6 +3,9 @@
 //! to it: it takes the bus's sound from the graph once, converts it once, and hands the same
 //! chunks to every listener. Thirty phones on one bus cost about what one does.
 //!
+//! Phones hear a bus at the volume of its Phones output, and nothing from a bus without one.
+//! The speech engine (live text) listens apart, at the bus' own level.
+//!
 //! The sound is raw 16-bit PCM (little-endian), stereo or mono, at 48, 24 or 16 kHz, in chunks
 //! of 50 ms. The lower rates are for speech on busy Wi-Fi: 24 kHz mono is an eighth of 48 kHz
 //! stereo.
@@ -55,10 +58,23 @@ impl Format {
     }
 }
 
-/// The feeds running now, by bus and format.
+/// Who a feed is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Who {
+    /// Phones: at the volume of the bus' Phones output.
+    Phones,
+    /// The speech engine: the bus as it is.
+    Speech,
+}
+
+type Key = (u8, Format, Who);
+/// A running feed: where its chunks go, and its node in the graph.
+type Running = (broadcast::Sender<Bytes>, Arc<Node>);
+
+/// The feeds running now, by bus, format and who for.
 pub struct Feeds {
     graph: Arc<Graph>,
-    running: Mutex<HashMap<(u8, Format), broadcast::Sender<Bytes>>>,
+    running: Mutex<HashMap<Key, Running>>,
 }
 
 impl Feeds {
@@ -69,11 +85,21 @@ impl Feeds {
     /// Starts listening to bus `bus` (1-16): joins its feed in that format, starting the feed if
     /// nobody was listening. Dropping the receiver leaves; the last one to leave stops the feed.
     pub fn listen(self: &Arc<Self>, bus: u8, format: Format) -> Result<broadcast::Receiver<Bytes>, AppError> {
+        self.join((bus, format, Who::Phones))
+    }
+
+    /// The speech engine's listening: the bus at its own level, whatever the phones hear.
+    pub fn listen_for_speech(self: &Arc<Self>, bus: u8, format: Format) -> Result<broadcast::Receiver<Bytes>, AppError> {
+        self.join((bus, format, Who::Speech))
+    }
+
+    fn join(self: &Arc<Self>, key: Key) -> Result<broadcast::Receiver<Bytes>, AppError> {
+        let bus = key.0;
         if !(1..=BUSES).contains(&bus) {
             return Err(AppError::NotFound(format!("bus {bus}")));
         }
         let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = running.get(&(bus, format)) {
+        if let Some((tx, _)) = running.get(&key) {
             return Ok(tx.subscribe());
         }
         let (tx, rx) = broadcast::channel(BACKLOG);
@@ -84,23 +110,34 @@ impl Feeds {
         let feed_sink = sink.clone();
         if let Err(e) = std::thread::Builder::new()
             .name(format!("bus-{bus}-feed"))
-            .spawn(move || feeds.run(bus, format, feed_sink, feed_tx))
+            .spawn(move || feeds.run(key, feed_sink, feed_tx))
         {
             self.graph.remove(sink.id);
             return Err(AppError::Internal(format!("could not start listening: {e}")));
         }
-        running.insert((bus, format), tx);
+        running.insert(key, (tx, sink));
         Ok(rx)
     }
 
-    /// How many are listening to bus `bus`, in any format.
+    /// Peaks of what the phones on bus `bus` heard since the last call.
+    pub fn phones_peaks(&self, bus: u8) -> (f32, f32) {
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running
+            .iter()
+            .filter(|((b, _, who), _)| *b == bus && *who == Who::Phones)
+            .map(|(_, (_, sink))| sink.take_peaks())
+            .fold((0.0, 0.0), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+    }
+
+    /// How many phones are listening to bus `bus`, in any format.
     pub fn listeners(&self, bus: u8) -> usize {
         let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        running.iter().filter(|((b, _), _)| *b == bus).map(|(_, tx)| tx.receiver_count()).sum()
+        running.iter().filter(|((b, _, who), _)| *b == bus && *who == Who::Phones).map(|(_, (tx, _))| tx.receiver_count()).sum()
     }
 
     /// The feed's thread: a block of the bus every 10 ms, a chunk to the listeners every 50 ms.
-    fn run(&self, bus: u8, format: Format, sink: Arc<Node>, tx: broadcast::Sender<Bytes>) {
+    fn run(&self, key: Key, sink: Arc<Node>, tx: broadcast::Sender<Bytes>) {
+        let (bus, format, who) = key;
         let mut block = vec![0f32; BLOCK_FRAMES * 2];
         let mut chunk = Vec::with_capacity(format.chunk_bytes());
         let start = Instant::now();
@@ -110,7 +147,7 @@ impl Feeds {
                 // Checked again under the lock, so nobody joins a feed that is stopping.
                 let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
                 if tx.receiver_count() == 0 {
-                    running.remove(&(bus, format));
+                    running.remove(&key);
                     break;
                 }
             }
@@ -122,6 +159,9 @@ impl Feeds {
                 // The computer stalled for half a second: carry on from now rather than catch up.
                 index = (now - start).as_millis() as u64 / 10;
                 chunk.clear();
+            }
+            if who == Who::Phones {
+                sink.set_gain(self.graph.buses.phones(bus));
             }
             sink.consume(&mut block);
             encode(&block, format, &mut chunk);
@@ -206,6 +246,7 @@ mod tests {
         let graph = Arc::new(Graph::default());
         let producer = Node::new(Uuid::new_v4(), 3, 1.0, false);
         graph.add_producer(producer.clone());
+        graph.buses.set_phones(3, Some(1.0));
         let feeds = Feeds::new(graph.clone());
         let format = Format::new(24_000, true).unwrap();
         let mut a = feeds.listen(3, format).unwrap();
@@ -251,6 +292,38 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(graph.take_peaks().len(), 1, "the feeds left the graph");
+    }
+
+    #[test]
+    fn phones_hear_the_volume_of_the_phones_output_and_speech_the_bus() {
+        let graph = Arc::new(Graph::default());
+        let producer = Node::new(Uuid::new_v4(), 2, 1.0, false);
+        graph.add_producer(producer.clone());
+        let feeds = Feeds::new(graph.clone());
+        let format = Format::new(48_000, false).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let loudest = |rx: &mut broadcast::Receiver<Bytes>| {
+            rt.block_on(async {
+                let mut max = 0i16;
+                for _ in 0..30 {
+                    producer.produce(&mut vec![0.5f32; BLOCK_FRAMES * 2]);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    while let Ok(chunk) = rx.try_recv() {
+                        max = max.max(samples(&chunk).into_iter().max().unwrap_or(0));
+                    }
+                }
+                max
+            })
+        };
+        // No Phones output: phones hear nothing, the speech engine the bus.
+        let mut phone = feeds.listen(2, format).unwrap();
+        let mut speech = feeds.listen_for_speech(2, format).unwrap();
+        assert_eq!(loudest(&mut phone), 0);
+        assert_eq!(feeds.listeners(2), 1, "the speech engine isn't a phone");
+        graph.buses.set_phones(2, Some(0.5));
+        let heard = loudest(&mut phone);
+        assert!((heard - 8191).abs() < 50, "{heard}");
+        assert!((loudest(&mut speech) - 16383).abs() < 50);
     }
 
     #[test]

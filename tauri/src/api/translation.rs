@@ -56,7 +56,7 @@ async fn status(s: &SharedState, settings: &TranslationSettings) -> Value {
             let mut v = json!(t);
             v["live"] = json!(sound.is_ok());
             v["problem"] = json!(if t.on { sound.as_ref().err() } else { None });
-            v["listeners"] = json!(sound.as_ref().map(|bus| s.audio.feeds.listeners(*bus).saturating_sub(s.live_text.listening(*bus))).unwrap_or(0));
+            v["listeners"] = json!(sound.as_ref().map(|bus| s.audio.feeds.listeners(*bus)).unwrap_or(0));
             v["captions"] = json!(t.captions());
             v["text"] = if t.captions() { json!(s.live_text.state(&t.id)) } else { Value::Null };
             v
@@ -84,6 +84,9 @@ async fn put_translation(State(s): State<SharedState>, Json(body): Json<Translat
         None => s.translation.settings().await.words,
     };
     let settings = s.translation.replace(TranslationSettings { tracks: body.tracks, words }).await?;
+    // Phones hear a channel's bus through its Phones output.
+    let buses: Vec<u8> = settings.tracks.iter().filter_map(|t| t.bus).collect();
+    super::audio::reroute(&s, |c| buses.iter().fold(false, |changed, &bus| c.ensure_phones(bus, 0.0) | changed)).await?;
     Ok(Json(status(&s, &settings).await))
 }
 

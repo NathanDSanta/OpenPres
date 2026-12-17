@@ -1,6 +1,7 @@
 use crate::{
     audio::{
-        config::{input_node_id, output_node_id},
+        config::{input_node_id, output_node_id, InputKind, OutputKind},
+        graph::AppOutput,
         AudioConfig, BusConfig, BUSES,
     },
     error::AppError,
@@ -34,15 +35,45 @@ async fn view(s: &SharedState) -> Value {
         "status": status,
         "buses": BUSES,
         "multi_input": true,
+        // Outputs can be the stream, the recording and the phones; inputs the media player.
+        "app_routes": true,
     })
 }
 
 /// Validates, saves and applies a new configuration.
 async fn commit(s: &SharedState, mut config: AudioConfig) -> Result<(), AppError> {
+    {
+        let old = s.audio_config.read().await;
+        // What an older Manager sends lacks the app's inputs and outputs: keep them.
+        config.validate()?;
+        config.keep_app_routes(&old);
+    }
     config.validate()?;
     config.save(&s.audio_config_path)?;
     s.audio.apply(&config, false);
+    // The Stream page's bus is the bus whose output is the stream.
+    if let Some((bus, _)) = config.app_output(OutputKind::Stream) {
+        let mut doc = s.stream.settings.lock().unwrap();
+        if doc.value.bus != bus {
+            let mut settings = doc.value.clone();
+            settings.bus = bus;
+            if let Err(e) = doc.replace(settings) {
+                tracing::warn!("could not save the stream's bus: {e}");
+            }
+        }
+    }
     *s.audio_config.write().await = config;
+    Ok(())
+}
+
+/// Changes the routing from elsewhere (the Stream page's bus, a media folder's bus, a
+/// translation channel's bus) when `change` says it changed something.
+pub async fn reroute(s: &SharedState, change: impl FnOnce(&mut AudioConfig) -> bool) -> Result<(), AppError> {
+    let mut config = s.audio_config.read().await.clone();
+    if change(&mut config) {
+        commit(s, config).await?;
+        s.events.changed();
+    }
     Ok(())
 }
 
@@ -67,6 +98,14 @@ async fn replace(State(s): State<SharedState>, Json(config): Json<AudioConfig>) 
 async fn update_bus(State(s): State<SharedState>, Path(n): Path<u8>, Json(bus): Json<BusConfig>) -> Result<Json<Value>, AppError> {
     let i = bus_index(n)?;
     let mut config = s.audio_config.read().await.clone();
+    // The stream and the recording take one bus: given to this one, they leave the other.
+    for kind in [OutputKind::Stream, OutputKind::Recording] {
+        if bus.output(kind).is_some() {
+            for other in config.buses.iter_mut() {
+                other.outputs.retain(|o| o.kind != kind);
+            }
+        }
+    }
     config.buses[i] = bus;
     commit(&s, config).await?;
     tokio::time::sleep(std::time::Duration::from_millis(150)).await; // let the devices open
@@ -143,6 +182,26 @@ async fn meters(State(s): State<SharedState>) -> Json<Value> {
         let n = i as u8 + 1;
         input_levels.push((0..bus.inputs.len()).map(|k| peaks(graph.producer(input_node_id(n, k)))).collect::<Vec<_>>());
         output_levels.push((0..bus.outputs.len()).map(|k| peaks(graph.consumer(output_node_id(n, k)))).collect::<Vec<_>>());
+    }
+    // The app's own inputs and outputs have their meters elsewhere.
+    let feeds = &s.audio.feeds;
+    for (i, bus) in config.buses.iter().enumerate() {
+        let n = i as u8 + 1;
+        for (k, input) in bus.inputs.iter().enumerate() {
+            if input.kind == InputKind::Media {
+                let (l, r) = graph.media_peaks(n);
+                input_levels[i][k] = [l, r];
+            }
+        }
+        for (k, output) in bus.outputs.iter().enumerate() {
+            let peaks = match output.kind {
+                OutputKind::Device => continue,
+                OutputKind::Phones => feeds.phones_peaks(n),
+                OutputKind::Stream => graph.consumer(crate::stream::app_node_id(AppOutput::Stream)).map(|n| n.take_peaks()).unwrap_or_default(),
+                OutputKind::Recording => graph.consumer(crate::stream::app_node_id(AppOutput::Recording)).map(|n| n.take_peaks()).unwrap_or_default(),
+            };
+            output_levels[i][k] = [peaks.0, peaks.1];
+        }
     }
     let inputs: Vec<[f32; 2]> = input_levels.iter().map(|l| l.first().copied().unwrap_or([0.0, 0.0])).collect();
     Json(json!({ "buses": buses, "inputs": inputs, "input_levels": input_levels, "output_levels": output_levels }))

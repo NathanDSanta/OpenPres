@@ -98,7 +98,21 @@ pub fn build_app(
     let video_inputs = devices::inputs::load(paths.file("video_inputs.json"))?;
 
     let audio_config_path = paths.file("audio.json");
-    let audio_config = AudioConfig::load(&audio_config_path, &paths.file("audio_routing.json"))?;
+    let mut audio_config = AudioConfig::load(&audio_config_path, &paths.file("audio_routing.json"))?;
+    {
+        // Once: the stream, the recording, the phones and media become inputs and outputs of
+        // the buses where their sound came from.
+        let stream_bus = stream.settings.lock().unwrap().value.bus;
+        let mut media_buses: Vec<u8> = media_playlists.value.playlists.iter().map(|p| p.bus).collect();
+        media_buses.push(1); // what plays outside a folder
+        let phone_buses: Vec<u8> = translation.current().tracks.iter().filter_map(|t| t.bus).collect();
+        if audio_config.route_apps(stream_bus, &media_buses, &phone_buses) {
+            let _ = audio_config.validate();
+            if let Err(e) = audio_config.save(&audio_config_path) {
+                tracing::warn!("could not save audio.json: {e}");
+            }
+        }
+    }
     let audio = AudioEngine::start();
     audio.apply(&audio_config, true);
     let player = MediaPlayer::new(audio.graph.clone());
