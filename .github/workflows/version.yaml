@@ -8,7 +8,7 @@ name: Version
 on:
   pull_request:
     branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
 
 permissions:
   contents: write
@@ -42,6 +42,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BRANCH: ${{ github.head_ref }}
+          # "Release v1.0.0" asks for a major release.
+          PR_TITLE: ${{ github.event.pull_request.title }}
           MAIN_REF: origin/main
         run: node scripts/release/plan.mjs pr
 

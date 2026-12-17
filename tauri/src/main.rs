@@ -163,13 +163,26 @@ fn open_openpres() {
     logging::flush();
 }
 
+/// WebView2's options for the server's windows: wry's own (which these replace), and no
+/// local network checks. The windows' page comes from the app (`http://tauri.localhost`)
+/// and their pictures and videos from this computer's server (`http://127.0.0.1`), which
+/// Edge 143 and later (Local Network Access) can block as a page reaching into this computer.
+/// Every window with the same data folder must be given the same options.
+#[cfg(windows)]
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,LocalNetworkAccessChecks --autoplay-policy=no-user-gesture-required";
+
 /// The role's windows keep their browser data in its folder (`OpenPres/Server/WebView`,
 /// `OpenPres/Manager/WebView`). macOS keeps it per app, its own way.
 pub(crate) fn webview_folder<'a, R: tauri::Runtime, M: Manager<R>>(
     builder: WebviewWindowBuilder<'a, R, M>,
     role: Role,
 ) -> WebviewWindowBuilder<'a, R, M> {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        builder.data_directory(role.webview_dir()).additional_browser_args(BROWSER_ARGS)
+    }
+    #[cfg(target_os = "linux")]
     {
         builder.data_directory(role.webview_dir())
     }

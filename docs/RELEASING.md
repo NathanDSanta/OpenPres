@@ -42,8 +42,9 @@ server.
 No pull request into `main` exists until a release is asked for. The push to `main` starts the
 release.
 
-A major release (X+1.0.0) happens only when Nathan asks for one: run the **Release** workflow by
-hand on `main` with "major".
+A major release (X+1.0.0) happens only when Nathan asks for one: title the release pull request
+`Release vX+1.0.0` (e.g. `Release v1.0.0`), and merging it releases that version. Running the
+**Release** workflow by hand on `main` with "major" also works.
 
 ## Versions in each program
 
@@ -62,7 +63,7 @@ says what it is: every pull request into `main` gets a commit `chore: version X.
 branch with the version it will release (`version.yaml`). For a release pull request that
 branch is `develop` itself; a hotfix's version reaches `develop` when `main` goes back into it.
 Betas aren't written into the files (only their builds carry their version), and neither is a
-major release run by hand.
+major release run by hand (a major release pull request is).
 
 ## This repository's builds
 
