@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>OpenPres: presentation software for churches</title>
-    <meta name="description" content="OpenPres shows lyrics, Bible passages and media on every screen and runs the livestream with lower thirds, from one server managed by any computer or tablet. Windows, macOS and Linux." />
+    <meta name="description" content="OpenPres shows lyrics, Bible passages and media on every screen and runs the livestream with lower thirds, from one server managed by any computer or tablet. Windows and Linux." />
     <meta property="og:title" content="OpenPres" />
     <meta property="og:description" content="Lyrics, Bible, media and the livestream, from one server managed by any computer or tablet." />
     <meta property="og:image" content="img/dashboard.webp" />
@@ -19,7 +19,9 @@
       </a>
       <nav>
         <a href="#features">Features</a>
-        <a href="#more">More</a>
+        <a class="nav-keep" href="guides.html">Guides</a>
+        <a href="faq.html">FAQ</a>
+        <a href="problems.html">Problems</a>
         <a href="#download">Download</a>
         <a href="manager/">Open a server</a>
         <a class="nav-gh" href="https://github.com/NathanDSanta/OpenPres">GitHub</a>
@@ -39,7 +41,7 @@
           <a class="btn" href="#features">See what it does</a>
         </div>
         <p class="hero-note">Already running it? <a href="manager/">Open your server</a> from any device.</p>
-        <p class="hero-note" id="hero-note">Windows, macOS and Linux</p>
+        <p class="hero-note" id="hero-note">Windows and Linux</p>
         <figure class="window">
           <div class="window-bar"><i></i><i></i><i></i><span>OpenPres · Dashboard</span></div>
           <img src="img/dashboard.webp" alt="The OpenPres dashboard: the songs library and the playlist on the left, the main screen showing a hymn in the middle with the presentation controls under it, audio buses, props, cameras and timers on the right." width="1600" height="900" />
@@ -176,12 +178,6 @@
             <a class="btn" data-asset="-Windows-ARM64-Setup.exe">Windows on ARM</a>
             <a class="link" data-asset="-Windows-x64.msi">MSI for IT deployment</a>
           </div>
-          <div class="dl" data-os="mac">
-            <h3>macOS</h3>
-            <p>Apple Silicon and Intel</p>
-            <a class="btn btn-primary" data-asset="-macOS-Apple-Silicon.dmg">Apple Silicon (M1 and newer)</a>
-            <a class="btn" data-asset="-macOS-Intel.dmg">Intel</a>
-          </div>
           <div class="dl" data-os="linux">
             <h3>Linux</h3>
             <p>64-bit PCs and ARM</p>
@@ -190,10 +186,41 @@
             <a class="btn" data-asset="-Linux-x64.rpm">Fedora / openSUSE (.rpm)</a>
             <a class="link" data-asset="-Linux-ARM64.AppImage">ARM64 AppImage</a>
           </div>
+          <div class="dl" id="guide">
+            <h3>User guide</h3>
+            <p>How to use OpenPres, with pictures, in one file to print or keep</p>
+            <a class="btn btn-primary" href="downloads/OpenPres-Guide-EN.pdf" download>English (PDF)</a>
+            <a class="btn" href="downloads/OpenPres-Guia-ES.pdf" download>Español (PDF)</a>
+            <a class="link" href="guides.html">Read the guides online</a>
+          </div>
+        </div>
+        <h3 class="downloads-title">For other computers and devices</h3>
+        <div class="downloads downloads-four">
+          <div class="dl">
+            <h3>Manager</h3>
+            <p>To run a server from another computer</p>
+            <a class="btn" data-repo="NathanDSanta/OpenPres-M" data-asset="-Windows-x64-Setup.exe">Windows</a>
+            <a class="btn" data-repo="NathanDSanta/OpenPres-M" data-asset="-Linux-x64.AppImage">Linux (AppImage)</a>
+          </div>
+          <div class="dl">
+            <h3>Translation app</h3>
+            <p>Android: listen to the live translation</p>
+            <a class="btn" data-repo="NathanDSanta/OpenPres-T" data-asset=".apk">Android (APK)</a>
+          </div>
+          <div class="dl">
+            <h3>Viewer app</h3>
+            <p>Android: show a screen and play a bus</p>
+            <a class="btn" data-repo="NathanDSanta/OpenPres-V" data-asset=".apk">Android (APK)</a>
+          </div>
+          <div class="dl">
+            <h3>Stream Deck</h3>
+            <p>The plugin for Stream Deck and OpenDeck</p>
+            <a class="btn" data-repo="NathanDSanta/OpenPres-SD" data-asset=".streamDeckPlugin">Plugin</a>
+          </div>
         </div>
         <p class="small">
           Every file and its checksum is on the <a id="all-files" href="https://github.com/NathanDSanta/OpenPres/releases/latest">release page</a>. Installed
-          copies keep themselves up to date.
+          copies keep themselves up to date. A Mac, iPad or phone can run a server from its browser.
         </p>
       </section>
     </main>

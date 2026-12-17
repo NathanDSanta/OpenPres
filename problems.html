@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Problems and fixes · OpenPres</title>
+    <meta name="description" content="What to do when something in OpenPres doesn't work." />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href="./">
+        <img src="img/logo.png" alt="" width="32" height="32" />
+        <span>OpenPres</span>
+      </a>
+      <nav>
+        <a href="./#features">Features</a>
+        <a class="nav-keep" href="guides.html">Guides</a>
+        <a href="faq.html">FAQ</a>
+        <a href="problems.html" aria-current="page">Problems</a>
+        <a href="./#download">Download</a>
+        <a href="manager/">Open a server</a>
+        <a class="nav-gh" href="https://github.com/NathanDSanta/OpenPres">GitHub</a>
+      </nav>
+    </header>
+
+    <main class="docs">
+      <nav class="docs-toc" aria-label="On this page">
+        <a class="toc-group" href="#starting">Installing and starting</a>
+        <a href="#smartscreen">Windows says "Windows protected your PC"</a>
+        <a href="#nothing-on-screen">Nothing shows on the projector or TV</a>
+        <a href="#forgot-operator">We forgot the operator password</a>
+        <a href="#forgot-admin">We forgot the admin password</a>
+        <a class="toc-group" href="#connecting">Connecting</a>
+        <a href="#cant-connect">Another computer, tablet or phone can't reach the server</a>
+        <a href="#openpres-local">openpres.local doesn't open</a>
+        <a href="#disconnected">The Manager says it lost the server</a>
+        <a class="toc-group" href="#songs">Songs</a>
+        <a href="#bad-import">An imported song has its verses and chorus mixed up</a>
+        <a href="#wrong-order">A song is shown in the wrong order</a>
+        <a href="#shortcut">A keyboard shortcut doesn't work</a>
+        <a class="toc-group" href="#stream">The stream</a>
+        <a href="#stream-not-starting">The stream doesn't start, or YouTube shows nothing</a>
+        <a href="#stream-no-sound">The stream has no sound</a>
+        <a href="#camera-black">A camera shows black or freezes</a>
+        <a class="toc-group" href="#translation">Translation on phones</a>
+        <a href="#app-no-server">The Translation app doesn't find the server</a>
+        <a href="#phones-silent">Phones find the channel but hear nothing</a>
+        <a href="#live-text-key">The live text says it needs a key</a>
+        <a class="toc-group" href="#updates">Updates</a>
+        <a href="#no-update">A new version is out, but OpenPres doesn't update</a>
+      </nav>
+      <article class="docs-body">
+        <h1>Problems and fixes</h1>
+        <p class="lead">Find what you see, then try the steps in order. Most problems are solved by the first one or two.</p>
+
+        <h2 id="starting">Installing and starting</h2>
+
+        <details class="qa" id="smartscreen"><summary>Windows says "Windows protected your PC"</summary><div>
+        <p>OpenPres's installers aren't signed with a paid certificate, so Windows warns the first time. Click <strong>More info</strong>, then <strong>Run anyway</strong>. Only do this with a file downloaded from this website or from the GitHub releases.</p>
+        </div></details>
+
+        <details class="qa" id="nothing-on-screen"><summary>Nothing shows on the projector or TV</summary><div>
+        <ol>
+        <li><strong>Is the server Active?</strong> Click the power button at the top right of the Manager and choose <strong>Active</strong>. In Standby and Sleep nothing is shown. The server starts in Standby after it's installed.</li>
+        <li><strong>Is the screen on that display?</strong> On the Screens page, drag the screen onto the display it should appear on. <strong>Identify</strong> shows each display's number on it. If a display is missing, check its cable and that the computer sees it, then click <strong>Refresh displays</strong>.</li>
+        <li><strong>Is the layer on?</strong> Open the screen on the Screens page and check that the layer you expect (Slides, Bible, Media…) is turned on.</li>
+        </ol>
+        </div></details>
+
+        <details class="qa" id="forgot-operator"><summary>We forgot the operator password</summary><div>
+        <p>The admin sets a new one in Settings → Server &amp; security. Every device then has to log in again with the new password.</p>
+        </div></details>
+
+        <details class="qa" id="forgot-admin"><summary>We forgot the admin password</summary><div>
+        <p>There is no reset button, but you can make OpenPres ask for new passwords. Your songs and settings stay.</p>
+        <ol>
+        <li>On the server's computer, right-click the OpenPres icon next to the clock and choose <strong>Quit completely</strong>.</li>
+        <li>Open the server's folder: <code>%APPDATA%\OpenPres\Server</code> on Windows (paste it into File Explorer's address bar), <code>~/.local/share/OpenPres/Server</code> on Linux.</li>
+        <li>Copy <code>config.json</code> somewhere safe, then open it with Notepad or another text editor.</li>
+        <li>Find the lines <code>"admin_password_hash"</code> and <code>"admin_password_salt"</code>. Replace what comes after each colon with <code>null</code>, keeping the comma, so they read <code>"admin_password_hash": null,</code> and <code>"admin_password_salt": null,</code>. Save.</li>
+        <li>Start OpenPres again: it asks for a name and new passwords, like the first time.</li>
+        </ol>
+        </div></details>
+
+        <h2 id="connecting">Connecting</h2>
+
+        <details class="qa" id="cant-connect"><summary>Another computer, tablet or phone can't reach the server</summary><div>
+        <ol>
+        <li><strong>Is access on?</strong> In Settings → Server &amp; security (Admin), <strong>Let managers on other computers and tablets connect</strong> must be on.</li>
+        <li><strong>Same network?</strong> The device must be on the same network as the server: not a guest Wi-Fi, and not mobile data.</li>
+        <li><strong>Type the address.</strong> Settings → Server &amp; security lists it, for example <code>http://192.168.1.20:8787</code>. Type it in the browser or the Manager's server list.</li>
+        <li><strong>Windows Firewall.</strong> On the server's computer, open <em>Allow an app through Windows Firewall</em>, find OpenPres and tick both <strong>Private</strong> and <strong>Public</strong>. Or set the network to Private in Windows Settings → Network.</li>
+        <li><strong>The Wi-Fi itself.</strong> Some access points keep devices apart ("client isolation" or "AP isolation"). Ask whoever looks after the network to turn that off for this network.</li>
+        </ol>
+        </div></details>
+
+        <details class="qa" id="openpres-local"><summary><code>openpres.local</code> doesn't open</summary><div>
+        <p>The server only answers to that name while it lets other devices connect, and some networks block names like it. Use the address instead (see above): it always works.</p>
+        </div></details>
+
+        <details class="qa" id="disconnected"><summary>The Manager says it lost the server</summary><div>
+        <p>Check that the server's computer is on, not asleep, and on the network. Managers reconnect by themselves as soon as the server is back; you don't need to restart them. If the computer went to sleep, turn off sleep in its power settings.</p>
+        </div></details>
+
+        <h2 id="songs">Songs</h2>
+
+        <details class="qa" id="bad-import"><summary>An imported song has its verses and chorus mixed up</summary><div>
+        <p>Import makes groups from the numbers: <code>1.</code>, <code>2.</code> for verses and <code>R.</code> for the chorus. Fix the song itself: click a slide's group to change it, or open the song in <strong>Edit text</strong>. For the next imports, number the files the same way. Songs that don't follow the numbering at all are set aside in the <code>Import review</code> folder of the server's files, with <code>problems.txt</code> saying why.</p>
+        </div></details>
+
+        <details class="qa" id="wrong-order"><summary>A song is shown in the wrong order</summary><div>
+        <p>Choose the right arrangement before presenting it. To make it the one used every time, pick it and click the star button next to the arrangement list. The admin can also set a general default name in Settings → General (for example "main"). See <a href="guides.html#arrangements">Arrangements</a>.</p>
+        </div></details>
+
+        <details class="qa" id="shortcut"><summary>A keyboard shortcut doesn't work</summary><div>
+        <p>Shortcuts belong to the computer and the mode: one set in Stage on another computer isn't on this one. Check Settings → Keyboard shortcuts. A key can only do one thing, so look for the same key on another command.</p>
+        </div></details>
+
+        <h2 id="stream">The stream</h2>
+
+        <details class="qa" id="stream-not-starting"><summary>The stream doesn't start, or YouTube shows nothing</summary><div>
+        <ol>
+        <li>On the Stream page, check that a screen is chosen and the stream key is the one from YouTube Studio (it can change if you made a new stream there).</li>
+        <li>Check the internet on the server's computer.</li>
+        <li>The Stream page says what's wrong when the stream stops. YouTube can take up to a minute to show the picture after <strong>Go live</strong>.</li>
+        </ol>
+        </div></details>
+
+        <details class="qa" id="stream-no-sound"><summary>The stream has no sound</summary><div>
+        <p>The stream takes its sound from one bus, set under <strong>Audio</strong> on the Stream page. On the Audio page, check that this bus has the right inputs, isn't muted and that its fader is up: its meter should move.</p>
+        </div></details>
+
+        <details class="qa" id="camera-black"><summary>A camera shows black or freezes</summary><div>
+        <p>Close any other program using the camera (video calls, another streaming program): a camera can only be used by one program at a time. OpenPres opens it again by itself a few seconds later. If it doesn't come back, unplug the camera and plug it in again.</p>
+        </div></details>
+
+        <h2 id="translation">Translation on phones</h2>
+
+        <details class="qa" id="app-no-server"><summary>The Translation app doesn't find the server</summary><div>
+        <p>The same as <a href="#cant-connect">a device that can't reach the server</a>: access on, the same Wi-Fi, and the firewall. You can also type the server's address in the app.</p>
+        </div></details>
+
+        <details class="qa" id="phones-silent"><summary>Phones find the channel but hear nothing</summary><div>
+        <ol>
+        <li>On the Translation page, the channel needs <strong>Phones can listen</strong> on and a bus chosen. The page says what's missing.</li>
+        <li>On the Audio page, the interpreter's microphone must be that bus's input, and the bus not muted: its meter should move when they speak.</li>
+        <li>Check the phone's volume.</li>
+        </ol>
+        </div></details>
+
+        <details class="qa" id="live-text-key"><summary>The live text says it needs a key</summary><div>
+        <p><strong>Interpreter + text</strong> uses Soniox to write out what the interpreter says. The admin pastes the church's own Soniox key in Settings. Without it the channel still plays its sound.</p>
+        </div></details>
+
+        <h2 id="updates">Updates</h2>
+
+        <details class="qa" id="no-update"><summary>A new version is out, but OpenPres doesn't update</summary><div>
+        <ol>
+        <li>Only the admin installs updates: open the Manager in Admin mode.</li>
+        <li>In Settings → System, click <strong>Check now</strong>.</li>
+        <li>With <strong>Automatic updates</strong> on, it waits until nothing has been live for 5 minutes; Settings → System says what it's waiting for.</li>
+        </ol>
+        </div></details>
+
+        <p class="note">Still stuck? <a href="https://github.com/NathanDSanta/OpenPres/issues">Report the problem</a> and say what you see. The server's log files help: Settings → System → Log files → Open.</p>
+      </article>
+    </main>
+
+    <footer class="footer">
+      <div>
+        <img src="img/logo.png" alt="" width="24" height="24" />
+        <span>OpenPres</span>
+      </div>
+      <p>The guide in one file: <a href="downloads/OpenPres-Guide-EN.pdf">PDF in English</a> · <a href="downloads/OpenPres-Guia-ES.pdf">PDF en español</a>.</p>
+      <nav>
+        <a href="https://github.com/NathanDSanta/OpenPres">Source code</a>
+        <a href="https://github.com/NathanDSanta/OpenPres/releases">Releases</a>
+        <a href="https://github.com/NathanDSanta/OpenPres/issues">Report a problem</a>
+      </nav>
+    </footer>
+    <script>
+      // A link to a question opens it.
+      const open = () => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.closest("details")?.setAttribute("open", "");
+      addEventListener("hashchange", open);
+      open();
+    </script>
+  </body>
+</html>

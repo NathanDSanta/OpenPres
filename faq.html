@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FAQ · OpenPres</title>
+    <meta name="description" content="Questions people ask about OpenPres." />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href="./">
+        <img src="img/logo.png" alt="" width="32" height="32" />
+        <span>OpenPres</span>
+      </a>
+      <nav>
+        <a href="./#features">Features</a>
+        <a class="nav-keep" href="guides.html">Guides</a>
+        <a href="faq.html" aria-current="page">FAQ</a>
+        <a href="problems.html">Problems</a>
+        <a href="./#download">Download</a>
+        <a href="manager/">Open a server</a>
+        <a class="nav-gh" href="https://github.com/NathanDSanta/OpenPres">GitHub</a>
+      </nav>
+    </header>
+
+    <main class="docs">
+      <nav class="docs-toc" aria-label="On this page">
+        <a class="toc-group" href="#basics">The basics</a>
+        <a href="#what-do-i-need">What do I need to use OpenPres?</a>
+        <a href="#free">Does it cost anything? Do I need an account?</a>
+        <a href="#internet">Does it need the internet?</a>
+        <a href="#mac">Does it run on a Mac?</a>
+        <a href="#server-manager">What's the difference between the server and the Manager?</a>
+        <a href="#many-people">Can several people work at the same time?</a>
+        <a href="#which-mode">Which mode should I use?</a>
+        <a class="toc-group" href="#content">Songs and the Bible</a>
+        <a href="#word-songs">Can I bring in the songs we have in Word?</a>
+        <a href="#bibles">Which Bibles come with it?</a>
+        <a href="#many-songs">Will it stay fast with thousands of songs?</a>
+        <a href="#backup">Where are my songs stored, and how do I back them up?</a>
+        <a class="toc-group" href="#devices">Phones, tablets and other programs</a>
+        <a href="#tablet">Can I run the service from a tablet or phone?</a>
+        <a href="#apps">What are the Translation and Viewer apps?</a>
+        <a href="#stream-deck">Does it work with a Stream Deck?</a>
+        <a href="#updates">How do updates work?</a>
+      </nav>
+      <article class="docs-body">
+        <h1>FAQ</h1>
+        <p class="lead">Short answers to what people ask. For steps with pictures, see the <a href="guides.html">Guides</a>; if something doesn't work, see <a href="problems.html">Problems and fixes</a>.</p>
+
+        <h2 id="basics">The basics</h2>
+
+        <details class="qa" id="what-do-i-need"><summary>What do I need to use OpenPres?</summary><div>
+        <p>One computer with Windows 10 or 11, or Linux, connected to your projectors or TVs: that's the server. Any other computers, tablets or phones that should control it are optional. They only need to be on the same network.</p>
+        </div></details>
+
+        <details class="qa" id="free"><summary>Does it cost anything? Do I need an account?</summary><div>
+        <p>No. OpenPres is free software (GNU GPL, version 3 or later), with no account and no subscription. The only paid extra is optional: the Soniox key for writing out an interpreter's words, which your church pays to Soniox directly.</p>
+        </div></details>
+
+        <details class="qa" id="internet"><summary>Does it need the internet?</summary><div>
+        <p>Only for the stream, for updates, for the interpreter's live text, and for the installer to download the Manager and the Stream Deck plugin. Songs, the Bible, screens, sound and translation on phones all work without it.</p>
+        </div></details>
+
+        <details class="qa" id="mac"><summary>Does it run on a Mac?</summary><div>
+        <p>Not at the moment: the server and the Manager are for Windows and Linux. A Mac, iPad or iPhone can still control a server from its web browser.</p>
+        </div></details>
+
+        <details class="qa" id="server-manager"><summary>What's the difference between the server and the Manager?</summary><div>
+        <p>The server is the computer with the screens and the sound; it does the showing and streaming. The Manager is the program people use to control it. On the server's own computer you use both; on other computers you only install the Manager, or open the server's address in a browser.</p>
+        </div></details>
+
+        <details class="qa" id="many-people"><summary>Can several people work at the same time?</summary><div>
+        <p>Yes, as many as you need: one on the songs, one on the Bible, one on the stream. Everything they do shows up on the other managers straight away.</p>
+        </div></details>
+
+        <details class="qa" id="which-mode"><summary>Which mode should I use?</summary><div>
+        <p><strong>Stage</strong> for the songs, the Bible and the room's screens; <strong>Livestream</strong> for the stream, cameras and sound; <strong>Jack of all trades</strong> if you do both. <strong>Admin</strong> is for setting things up: passwords, updates and the defaults everybody gets.</p>
+        </div></details>
+
+        <h2 id="content">Songs and the Bible</h2>
+
+        <details class="qa" id="word-songs"><summary>Can I bring in the songs we have in Word?</summary><div>
+        <p>Yes: Import takes Word, PDF, PowerPoint and text files, many at a time. Numbered verses (<code>1.</code>, <code>2.</code>) and a chorus marked <code>R.</code> come out right by themselves. A song whose title already exists is kept as "Title (2)", and songs that don't follow the numbering are set aside to add by hand.</p>
+        </div></details>
+
+        <details class="qa" id="bibles"><summary>Which Bibles come with it?</summary><div>
+        <p>The King James Version, the Reina-Valera Antigua and the Cornilescu 1924. In Settings → Bibles you can import others (Zefania XML, OSIS, OpenSong, USFM or JSON), but only versions your church is licensed to use. Imported versions stay on your computer.</p>
+        </div></details>
+
+        <details class="qa" id="many-songs"><summary>Will it stay fast with thousands of songs?</summary><div>
+        <p>Yes. It's tested with 10,000 songs: lists and searches stay quick.</p>
+        </div></details>
+
+        <details class="qa" id="backup"><summary>Where are my songs stored, and how do I back them up?</summary><div>
+        <p>On the server's computer, in <code>%APPDATA%\OpenPres\Server</code> on Windows (paste that into File Explorer's address bar) or <code>~/.local/share/OpenPres/Server</code> on Linux. To back up, quit OpenPres from its icon next to the clock (<strong>Quit completely</strong>) and copy that folder. Recordings of the stream go to the <code>OpenPres</code> folder in your Videos.</p>
+        </div></details>
+
+        <h2 id="devices">Phones, tablets and other programs</h2>
+
+        <details class="qa" id="tablet"><summary>Can I run the service from a tablet or phone?</summary><div>
+        <p>Yes. Once the admin lets other devices connect, open the server's address in the browser. Phones and tablets get a touch interface made for them; see <a href="guides.html#phones">Use a phone or tablet</a>.</p>
+        </div></details>
+
+        <details class="qa" id="apps"><summary>What are the Translation and Viewer apps?</summary><div>
+        <p>Both are for Android. <strong>OpenPres Translation</strong> lets people listen to the live translation of the service on their phones. <strong>OpenPres Viewer</strong> shows one of the server's screens and plays one of its sound buses, for example on a TV for the musicians. Neither can change anything on the server.</p>
+        </div></details>
+
+        <details class="qa" id="stream-deck"><summary>Does it work with a Stream Deck?</summary><div>
+        <p>Yes, with the OpenPres plugin for Stream Deck and OpenDeck: slides, Bible passages, props, cameras, media, timers and the stream on buttons. The Windows installer offers it when the Stream Deck app is installed.</p>
+        </div></details>
+
+        <details class="qa" id="updates"><summary>How do updates work?</summary><div>
+        <p>OpenPres checks for new versions by itself. The admin is told and installs them, or turns on <strong>Automatic updates</strong> in Settings → System so they install when nothing has been live for 5 minutes. The Manager, the apps and the plugin follow their server. The <strong>Beta program</strong> gets new features earlier, before they're released.</p>
+        </div></details>
+      </article>
+    </main>
+
+    <footer class="footer">
+      <div>
+        <img src="img/logo.png" alt="" width="24" height="24" />
+        <span>OpenPres</span>
+      </div>
+      <p>The guide in one file: <a href="downloads/OpenPres-Guide-EN.pdf">PDF in English</a> · <a href="downloads/OpenPres-Guia-ES.pdf">PDF en español</a>.</p>
+      <nav>
+        <a href="https://github.com/NathanDSanta/OpenPres">Source code</a>
+        <a href="https://github.com/NathanDSanta/OpenPres/releases">Releases</a>
+        <a href="https://github.com/NathanDSanta/OpenPres/issues">Report a problem</a>
+      </nav>
+    </footer>
+    <script>
+      // A link to a question opens it.
+      const open = () => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.closest("details")?.setAttribute("open", "");
+      addEventListener("hashchange", open);
+      open();
+    </script>
+  </body>
+</html>
