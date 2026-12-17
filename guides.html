@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Guides · OpenPres</title>
+    <meta name="description" content="How OpenPres works and how to do the everyday tasks, step by step, with pictures." />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href="./">
+        <img src="img/logo.png" alt="" width="32" height="32" />
+        <span>OpenPres</span>
+      </a>
+      <nav>
+        <a href="./#features">Features</a>
+        <a class="nav-keep" href="guides.html" aria-current="page">Guides</a>
+        <a href="faq.html">FAQ</a>
+        <a href="problems.html">Problems</a>
+        <a href="./#download">Download</a>
+        <a href="manager/">Open a server</a>
+        <a class="nav-gh" href="https://github.com/NathanDSanta/OpenPres">GitHub</a>
+      </nav>
+    </header>
+
+    <main class="docs">
+      <nav class="docs-toc" aria-label="On this page">
+        <a class="toc-group" href="#how-it-works">How OpenPres works</a>
+        <a class="toc-group" href="#start">Getting started</a>
+        <a href="#install">Install the server</a>
+        <a href="#manager">Open the Manager</a>
+        <a href="#modes">Choose your mode</a>
+        <a href="#phones">Use a phone or tablet</a>
+        <a class="toc-group" href="#songs">Songs</a>
+        <a href="#import">Import songs</a>
+        <a href="#new-song">Make a new song</a>
+        <a href="#groups">Change a slide's group</a>
+        <a href="#arrangements">Arrangements</a>
+        <a href="#playlists">Playlists</a>
+        <a class="toc-group" href="#service">During the service</a>
+        <a href="#present">Present a song</a>
+        <a href="#bible">Show a Bible verse</a>
+        <a href="#background">Change the background</a>
+        <a class="toc-group" href="#stream-translation">Stream and translation</a>
+        <a href="#stream">Start the stream</a>
+        <a href="#translation">Live translation on phones</a>
+        <a class="toc-group" href="#settings">Settings</a>
+        <a href="#dashboard">Arrange the dashboard</a>
+        <a href="#shortcuts">Keyboard shortcuts</a>
+        <a href="#passwords">Passwords</a>
+        <a href="#updates">Updates</a>
+      </nav>
+      <article class="docs-body">
+        <h1>Guides</h1>
+        <p class="lead">How OpenPres works, and how to do the everyday things, one short guide each. The pictures are from the program; the red numbers show what to click, in order.</p>
+
+        <h2 id="how-it-works">How OpenPres works</h2>
+        <p>OpenPres has two parts. The <strong>server</strong> runs on the computer that the projectors, TVs, sound and cameras are connected to. It keeps the songs, Bibles and media, shows the screens and sends the stream. The <strong>Manager</strong> is what people use to control it: the Manager program on any computer, or a web browser on a computer, tablet or phone. Many people can use a manager at the same time.</p>
+        <div class="terms">
+          <div class="card"><h3>Modes</h3><p>Each person works in a mode: <strong>Stage</strong> (songs, Bible, screens), <strong>Livestream</strong> (the stream, cameras, sound), <strong>Jack of all trades</strong> (both) or <strong>Admin</strong> (everything, with the settings). The first three use the operator password; Admin has its own.</p></div>
+          <div class="card"><h3>Songs and presentations</h3><p>Anything with slides is a <strong>presentation</strong>; songs are too. They live in <strong>libraries</strong>, and a <strong>playlist</strong> is the list for one service. A song's slides are in <strong>groups</strong> (Verse 1, Chorus…), and an <strong>arrangement</strong> is the order the groups are sung in.</p></div>
+          <div class="card"><h3>Screens and layers</h3><p>A <strong>screen</strong> is what gets shown: the projector, the stage TV, the stream. Each one stacks <strong>layers</strong> (props, Bible, slides, media, video input) and turns each on or off, so every screen shows what it needs.</p></div>
+          <div class="card"><h3>Sound</h3><p>On the Audio page, <strong>inputs</strong> (microphones, the mixer) go into <strong>buses</strong>, and buses go to the speakers, the stream and the translation phones.</p></div>
+        </div>
+        <p>The server has three states, under the power button at the top right of the Manager: <strong>Active</strong> (everything works), <strong>Standby</strong> (nothing is shown or streamed, but you can prepare everything) and <strong>Sleep</strong> (everything stops until woken up).</p>
+
+        <h2 id="start">Getting started</h2>
+
+        <h3 id="install">Install the server</h3>
+        <ol>
+          <li>On the computer connected to the screens, download OpenPres from the <a href="./#download">Download</a> section and open the installer.</li>
+          <li>Windows may say <em>Windows protected your PC</em>: click <strong>More info</strong>, then <strong>Run anyway</strong>. The installers aren't signed, which is why it asks.</li>
+          <li>Tick <strong>Use this computer as an OpenPres server</strong>, and type a name and two passwords: the <strong>admin password</strong> and the <strong>operator password</strong> (at least 4 characters, and not the same).</li>
+          <li>Leave <strong>Let managers on other computers and tablets connect</strong> ticked if other devices will be used, and the <strong>Manager</strong> ticked to run OpenPres from this computer too.</li>
+        </ol>
+        <p>The server starts with the computer, in Standby, and has an icon next to the clock. On Linux, use the AppImage, .deb or .rpm: the first start asks the same questions.</p>
+
+        <h3 id="manager">Open the Manager</h3>
+        <p>The first time, the Manager asks how this computer is used. On the server's computer choose <strong>This computer is the server</strong>; on any other computer, <strong>Connect to a server on another computer</strong>. Then pick the server from the list (servers on the same network appear by themselves) or type its address.</p>
+        <figure class="narrow"><img src="img/first-start.webp" alt="The Manager's first start: This computer is the server, or Connect to a server on another computer." loading="lazy" width="600" height="420" /></figure>
+        <figure class="narrow"><img src="img/server-list.webp" alt="The server list, with the server Main hall and a box to type an address." loading="lazy" width="600" height="330" /></figure>
+
+        <h3 id="modes">Choose your mode</h3>
+        <p>Pick the mode for your job. The modes with a lock ask for a password. You can change mode at any time from the logo at the top left.</p>
+        <figure class="narrow"><img src="img/guide/modes.webp" alt="The mode list: Livestream, Stage, Jack of all trades and Admin." loading="lazy" width="480" height="420" /></figure>
+
+        <h3 id="phones">Use a phone or tablet</h3>
+        <ol>
+          <li>The admin turns on <strong>Let managers on other computers and tablets connect</strong> in Settings → Server &amp; security (3), which lists the server's addresses (4).</li>
+          <li>On the phone or tablet, connected to the same Wi-Fi, open one of those addresses in the browser, for example <code>http://192.168.1.20:8787</code>.</li>
+          <li>Phones and tablets get a touch interface: tabs at the bottom, tap a slide to show it, big buttons to go back, clear and go on. The monitor button at the top opens the full interface.</li>
+        </ol>
+        <figure><img src="img/guide/security-2.webp" alt="Settings, Server and security: access from other devices turned on, and the server's addresses." loading="lazy" width="1120" height="230" /></figure>
+        <figure class="narrow"><img src="img/guide/phone.webp" alt="The touch interface on a phone: a song's slides, with back, clear and next buttons." loading="lazy" width="585" height="996" /></figure>
+
+        <h2 id="songs">Songs</h2>
+
+        <h3 id="import">Import songs</h3>
+        <p>Songs can come from Word, PDF, PowerPoint or text files, or from lyrics you copied. Number the verses (<code>1.</code>, <code>2.</code>…) and mark the chorus with <code>R.</code>, and each one becomes its own group.</p>
+        <ol>
+          <li>Click <strong>Import</strong> at the top (1).</li>
+          <li>Choose the files, as many as you like (2), or take the lyrics you copied.</li>
+          <li>Check the slides (3), choose the library (4) and click <strong>Import</strong> (5).</li>
+        </ol>
+        <figure><img src="img/guide/import-1.webp" alt="The Import button in the top bar." loading="lazy" width="900" height="230" /></figure>
+        <figure><img src="img/guide/import-2.webp" alt="The import window: choose files, or the copied text." loading="lazy" width="740" height="320" /></figure>
+        <figure><img src="img/guide/import-3.webp" alt="The import review: the slides, the library and the Import button." loading="lazy" width="1180" height="780" /></figure>
+        <p>Songs that don't follow the numbering are kept aside in the <code>Import review</code> folder of the server's files, to be added by hand.</p>
+
+        <h3 id="new-song">Make a new song</h3>
+        <ol>
+          <li>On the Songs page, pick the library and click <strong>+</strong> next to the song count (1).</li>
+          <li>Type the title and click <strong>Create</strong>.</li>
+          <li>The song opens in <strong>Edit text</strong>: type the first slide, press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> for the next one. It saves as you type.</li>
+        </ol>
+        <figure><img src="img/guide/new-song-1.webp" alt="The New song button in the Songs list." loading="lazy" width="1000" height="400" /></figure>
+        <figure><img src="img/guide/new-song-2.webp" alt="Edit text with the new song's two slides, and its slides on the right." loading="lazy" width="1600" height="510" /></figure>
+
+        <h3 id="groups">Change a slide's group</h3>
+        <p>Click the group under the slide (1) and pick another (2). <strong>Join previous group</strong> adds the slide to the group before it.</p>
+        <figure><img src="img/guide/group-1.webp" alt="The group menu of a slide." loading="lazy" width="1010" height="580" /></figure>
+
+        <h3 id="arrangements">Arrangements</h3>
+        <p>Open the song's arrangements (1), pick one (2) and double-click a slide (3): the song goes on in that order. <strong>★</strong> marks the arrangement used when you just double-click the song; the star button next to the list makes the chosen one the song's default. The admin can also set a general default (Settings → General).</p>
+        <figure><img src="img/guide/arrangement-1.webp" alt="The arrangement list of a song, open." loading="lazy" width="1010" height="450" /></figure>
+        <figure><img src="img/guide/arrangement-2.webp" alt="The song's slides in the arrangement Short." loading="lazy" width="1010" height="460" /></figure>
+
+        <h3 id="playlists">Playlists</h3>
+        <p>Right-click a song (1), open <strong>Add to playlist</strong> (2) and pick the playlist (3). On the Dashboard you can drag songs onto the playlist and drag them up and down. A song presented from the playlist gets a tick, so everyone sees what has been sung.</p>
+        <figure><img src="img/guide/playlist-1.webp" alt="A song's menu with Add to playlist open." loading="lazy" width="940" height="430" /></figure>
+
+        <h2 id="service">During the service</h2>
+
+        <h3 id="present">Present a song</h3>
+        <p>On the Songs page, click the song (1) and double-click the slide to show (2). <kbd>Ctrl</kbd>+<kbd>K</kbd> finds any song from any page.</p>
+        <figure><img src="img/guide/present-1.webp" alt="The Songs page with a song and its slides." loading="lazy" width="1350" height="450" /></figure>
+        <p>On the <strong>Dashboard</strong>, double-click a song in the library or the playlist (1), move on with the next button or the <kbd>→</kbd> key (2), and clear the screen when it ends (3).</p>
+        <figure><img src="img/guide/dashboard-1.webp" alt="The Dashboard: a song in the library, the next button and Clear." loading="lazy" width="1200" height="840" /></figure>
+
+        <h3 id="bible">Show a Bible verse</h3>
+        <p>On the Bible page, type a reference like <code>John 3:16</code> and press <kbd>Enter</kbd> (1), then click <strong>Show</strong> (2). Words find the verses that have them. <kbd>Ctrl</kbd>+<kbd>B</kbd> opens the Bible search from any page. The King James Version, the Reina-Valera Antigua and the Cornilescu 1924 come with OpenPres; others can be imported in Settings → Bibles.</p>
+        <figure><img src="img/guide/bible-1.webp" alt="The Bible page with John 3:16 found." loading="lazy" width="1180" height="840" /></figure>
+
+        <h3 id="background">Change the background</h3>
+        <p>In the <strong>Backgrounds</strong> widget on the Dashboard, choose all screens or one (1), then tap a picture (2). Videos, a whole folder or a colour work the same way.</p>
+        <figure><img src="img/guide/backgrounds-1.webp" alt="The Backgrounds widget next to the preview." loading="lazy" width="1200" height="560" /></figure>
+
+        <h2 id="stream-translation">Stream and translation</h2>
+
+        <h3 id="stream">Start the stream</h3>
+        <ol>
+          <li>On the Stream page, choose the screen to stream (1) and paste the stream key from YouTube Studio (2). This is only needed the first time.</li>
+          <li>The <strong>Audio</strong> part of the page sets which bus the stream takes its sound from.</li>
+          <li>Click <strong>Go live</strong> (3), here or at the top of any page. Click it again to stop.</li>
+        </ol>
+        <figure><img src="img/guide/stream-1.webp" alt="The Stream page: the screen to stream and the stream key." loading="lazy" width="1200" height="170" /></figure>
+        <figure><img src="img/guide/stream-2.webp" alt="The Go live button." loading="lazy" width="540" height="70" /></figure>
+
+        <h3 id="translation">Live translation on phones</h3>
+        <p>People listen to an interpreter on their phones with the <strong>OpenPres Translation</strong> app for Android.</p>
+        <ol>
+          <li>On the Audio page, give the interpreter's microphone its own bus.</li>
+          <li>On the Translation page, choose that bus (1), how it's made (2) and turn on <strong>Phones can listen</strong> (3).</li>
+          <li>Phones on the same Wi-Fi open the app, which finds the server by itself, and tap the channel. It keeps playing with the screen off.</li>
+        </ol>
+        <figure><img src="img/guide/translation-1.webp" alt="The Translation page: the interpreter's bus, Interpreter, and Phones can listen." loading="lazy" width="840" height="550" /></figure>
+        <p><strong>Interpreter + text</strong> also writes what the interpreter says on the phones and screens. It needs the church's own Soniox key in Settings (about $0.12 per hour of use).</p>
+
+        <h2 id="settings">Settings</h2>
+
+        <h3 id="dashboard">Arrange the dashboard</h3>
+        <ol>
+          <li>Click <strong>Edit layout</strong> (1), then <strong>Add widget</strong> (2).</li>
+          <li>Pick a widget (3) and click <strong>Add</strong> (4).</li>
+          <li>Drag a widget by its title to move it (5) and by its corner to resize it (6). Some have settings (7). Click <strong>Done</strong> (8).</li>
+        </ol>
+        <figure><img src="img/guide/widgets-1.webp" alt="Edit layout and Add widget." loading="lazy" width="700" height="130" /></figure>
+        <figure><img src="img/guide/widgets-2.webp" alt="The widget list with Backgrounds chosen." loading="lazy" width="1180" height="780" /></figure>
+        <figure class="narrow"><img src="img/guide/widgets-3.webp" alt="Widgets while editing: the title, the corner, the settings and Done." loading="lazy" width="600" height="600" /></figure>
+        <p>Each computer keeps its own layout. The admin can make the default dashboard for each mode.</p>
+
+        <h3 id="shortcuts">Keyboard shortcuts</h3>
+        <p>In Settings → Keyboard shortcuts, click <strong>+</strong> next to a command (1) and press the keys you want; the shortcut appears beside it (2). Shortcuts are for this computer and mode.</p>
+        <figure><img src="img/guide/shortcuts-1.webp" alt="Keyboard shortcuts with a new shortcut for Import." loading="lazy" width="1150" height="360" /></figure>
+
+        <h3 id="passwords">Passwords</h3>
+        <p>The admin changes them in Settings → Server &amp; security: the operator password (1) and the admin password (2). Changing the operator password logs every device out.</p>
+        <figure><img src="img/guide/security-1.webp" alt="The operator and admin passwords in Settings." loading="lazy" width="1120" height="380" /></figure>
+
+        <h3 id="updates">Updates</h3>
+        <p>OpenPres looks for new versions by itself and tells the admin, who installs them. In Settings → System, <strong>Automatic updates</strong> installs them once nothing has been live for 5 minutes, and the <strong>Beta program</strong> gets new features before they're released. The Manager, the apps and the Stream Deck plugin follow their server.</p>
+      </article>
+    </main>
+
+    <footer class="footer">
+      <div>
+        <img src="img/logo.png" alt="" width="24" height="24" />
+        <span>OpenPres</span>
+      </div>
+      <p>The guide in one file: <a href="downloads/OpenPres-Guide-EN.pdf">PDF in English</a> · <a href="downloads/OpenPres-Guia-ES.pdf">PDF en español</a>.</p>
+      <nav>
+        <a href="https://github.com/NathanDSanta/OpenPres">Source code</a>
+        <a href="https://github.com/NathanDSanta/OpenPres/releases">Releases</a>
+        <a href="https://github.com/NathanDSanta/OpenPres/issues">Report a problem</a>
+      </nav>
+    </footer>
+    <script>
+      // A link to a question opens it.
+      const open = () => document.getElementById(decodeURIComponent(location.hash.slice(1)))?.closest("details")?.setAttribute("open", "");
+      addEventListener("hashchange", open);
+      open();
+    </script>
+  </body>
+</html>
