@@ -25,9 +25,12 @@ async fn get_macros(State(s): State<SharedState>) -> Json<MacrosFile> {
 }
 
 /// Admin only (auth.rs).
-async fn put_macros(State(s): State<SharedState>, Json(body): Json<MacrosFile>) -> Result<Json<MacrosFile>, AppError> {
+async fn put_macros(State(s): State<SharedState>, Json(raw): Json<Value>) -> Result<Json<MacrosFile>, AppError> {
+    let mut body: MacrosFile = serde_json::from_value(raw.clone()).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let mut doc = s.macros.write().await;
+    macros::keep_switches(&raw, &mut body, &doc.value);
     macros::validate(&body)?;
-    s.macros.write().await.replace(body.clone())?;
+    doc.replace(body.clone())?;
     Ok(Json(body))
 }
 

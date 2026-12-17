@@ -57,6 +57,13 @@ pub struct Macro {
     /// When it starts by itself (it can always be started by hand).
     #[serde(default)]
     pub triggers: Vec<Trigger>,
+    /// Off: it never starts by itself (its triggers are kept), but can still be run by hand.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_icon() -> String {
@@ -232,6 +239,16 @@ pub fn load(path: PathBuf) -> Result<JsonDoc<MacrosFile>, AppError> {
     JsonDoc::load(path)
 }
 
+/// Older managers save macros without `enabled`: those keep the switch they had.
+pub fn keep_switches(body: &Value, file: &mut MacrosFile, saved: &MacrosFile) {
+    let Some(sent) = body.get("macros").and_then(Value::as_array) else { return };
+    for (m, raw) in file.macros.iter_mut().zip(sent) {
+        if raw.get("enabled").is_none() {
+            m.enabled = saved.macros.iter().find(|s| s.id == m.id).map_or(true, |s| s.enabled);
+        }
+    }
+}
+
 pub fn validate(file: &MacrosFile) -> Result<(), AppError> {
     let bad = |m: &Macro, what: &str| Err(AppError::BadRequest(format!("`{}`: {what}", m.name.trim())));
     if file.macros.len() > MAX_MACROS {
@@ -339,6 +356,8 @@ pub struct MacrosStatus {
     /// Presentation triggers can name a library and wait for the first or last slide
     /// (managers hide those choices from servers that don't say this).
     pub slide_triggers: bool,
+    /// Macros can be switched off (`enabled`; managers hide the switch otherwise).
+    pub can_disable: bool,
 }
 
 pub fn load_runs(path: PathBuf) -> Result<MacroRuns, AppError> {
@@ -356,7 +375,7 @@ impl MacroRuns {
     pub async fn status(&self) -> MacrosStatus {
         let mut running: Vec<Uuid> = self.running().keys().copied().collect();
         running.sort();
-        MacrosStatus { running, recent: self.doc.lock().await.value.recent.clone(), slide_triggers: true }
+        MacrosStatus { running, recent: self.doc.lock().await.value.recent.clone(), slide_triggers: true, can_disable: true }
     }
 
     async fn edit(&self, change: impl FnOnce(&mut RunsFile)) {
@@ -566,21 +585,38 @@ pub fn due(o: &Occurrence, minutes_before: u32, since: Option<i64>, now: i64) ->
     at <= now && now < until && since.map_or(true, |since| since < at)
 }
 
-async fn check_services(state: &SharedState, since: Option<i64>, now: i64) {
-    let wanted: Vec<(Uuid, Option<Uuid>, u32)> = state
-        .macros
-        .read()
-        .await
-        .value
-        .macros
+/// The service triggers of the macros that are on: (macro, service, minutes before).
+fn service_triggers(macros: &[Macro]) -> Vec<(Uuid, Option<Uuid>, u32)> {
+    macros
         .iter()
+        .filter(|m| m.enabled)
         .flat_map(|m| {
             m.triggers.iter().filter_map(move |t| match t {
                 Trigger::Service { service_id, minutes_before } => Some((m.id, *service_id, *minutes_before)),
                 _ => None,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// The presentation triggers of the macros that are on: (macro, presentation, library, when).
+fn presentation_triggers(macros: &[Macro]) -> Vec<(Uuid, Option<Uuid>, Option<Uuid>, PresentationEvent)> {
+    macros
+        .iter()
+        .filter(|m| m.enabled)
+        .flat_map(|m| {
+            m.triggers.iter().filter_map(move |t| match t {
+                Trigger::Presentation { presentation_id, library_id, when } => {
+                    Some((m.id, *presentation_id, *library_id, *when))
+                }
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+async fn check_services(state: &SharedState, since: Option<i64>, now: i64) {
+    let wanted = service_triggers(&state.macros.read().await.value.macros);
     if wanted.is_empty() {
         return;
     }
@@ -647,22 +683,7 @@ fn live_changes(before: Live, after: Live) -> Vec<(Uuid, PresentationEvent, bool
 }
 
 async fn on_live_change(state: &SharedState, before: Live, after: Live) {
-    let wanted: Vec<(Uuid, Option<Uuid>, Option<Uuid>, PresentationEvent)> = state
-        .macros
-        .read()
-        .await
-        .value
-        .macros
-        .iter()
-        .flat_map(|m| {
-            m.triggers.iter().filter_map(move |t| match t {
-                Trigger::Presentation { presentation_id, library_id, when } => {
-                    Some((m.id, *presentation_id, *library_id, *when))
-                }
-                _ => None,
-            })
-        })
-        .collect();
+    let wanted = presentation_triggers(&state.macros.read().await.value.macros);
     if wanted.is_empty() {
         return;
     }
@@ -835,6 +856,39 @@ mod tests {
         let mut bad = file;
         bad.macros[0].name = "  ".into();
         assert!(validate(&bad).is_err());
+    }
+
+    #[test]
+    fn macros_that_are_off_keep_their_triggers_but_never_start_by_themselves() {
+        let file: MacrosFile = serde_json::from_str(
+            r##"{"macros":[{"id":"7d8f0c1e-1111-4b8e-9a5e-2c3d4e5f6a7b","name":"On",
+            "triggers":[{"type":"service","minutes_before":30},{"type":"presentation","when":"ends"}]},
+            {"id":"7d8f0c1e-2222-4b8e-9a5e-2c3d4e5f6a7b","name":"Off","enabled":false,
+            "triggers":[{"type":"service","minutes_before":10},{"type":"presentation","when":"begins"}]}]}"##,
+        )
+        .unwrap();
+        assert!(file.macros[0].enabled, "old files: on");
+        assert!(!file.macros[1].enabled);
+        assert_eq!(file.macros[1].triggers.len(), 2);
+        let on = file.macros[0].id;
+        assert_eq!(service_triggers(&file.macros), vec![(on, None, 30)]);
+        assert_eq!(presentation_triggers(&file.macros), vec![(on, None, None, PresentationEvent::Ends)]);
+        assert_eq!(serde_json::to_value(&file.macros[1]).unwrap()["enabled"], json!(false));
+    }
+
+    #[test]
+    fn an_older_manager_saving_keeps_the_switches() {
+        let id = "7d8f0c1e-2222-4b8e-9a5e-2c3d4e5f6a7b";
+        let saved: MacrosFile = serde_json::from_value(json!({ "macros": [{ "id": id, "name": "Off", "enabled": false }] })).unwrap();
+        let old = json!({ "macros": [{ "id": id, "name": "Off renamed" }, { "id": "7d8f0c1e-3333-4b8e-9a5e-2c3d4e5f6a7b", "name": "New" }] });
+        let mut file: MacrosFile = serde_json::from_value(old.clone()).unwrap();
+        keep_switches(&old, &mut file, &saved);
+        assert!(!file.macros[0].enabled, "kept off");
+        assert!(file.macros[1].enabled, "a new one is on");
+        let new = json!({ "macros": [{ "id": id, "name": "Off", "enabled": true }] });
+        let mut file: MacrosFile = serde_json::from_value(new.clone()).unwrap();
+        keep_switches(&new, &mut file, &saved);
+        assert!(file.macros[0].enabled, "switched on");
     }
 
     #[test]
