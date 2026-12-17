@@ -221,6 +221,15 @@ export function parseVersion(v) {
   return m.slice(1).map(Number);
 }
 
+/**
+ * A release pull request titled "Release vX.0.0", with X one above the newest stable's, asks for
+ * a major release: merging it releases X.0.0 instead of the next minor.
+ */
+export function titleBump(title, version) {
+  const m = /^Release v(\d+)\.0\.0$/.exec((title ?? "").trim());
+  return m && Number(m[1]) === parseVersion(version)[0] + 1 ? "major" : "";
+}
+
 export function bumped(version, bump) {
   const [major, minor, patch] = parseVersion(version);
   if (bump === "major") return `${major + 1}.0.0`;

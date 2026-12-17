@@ -18,7 +18,7 @@
 //
 // Before a repository's first stable tag, versions count from FIRST_VERSION (set in the
 // workflows).
-import { betaTags, bumped, changes, fileVersion, lastBetaTag, lastTag, nextBeta, notes, pullRequestBump, pullRequests, readiness, rulesFromEnv, setOutputs, stableBump, versionForms } from "./lib.mjs";
+import { betaTags, bumped, changes, fileVersion, git, lastBetaTag, lastTag, nextBeta, notes, pullRequestBump, pullRequests, readiness, rulesFromEnv, setOutputs, stableBump, titleBump, versionForms } from "./lib.mjs";
 
 const mode = process.argv[2] ?? "stable";
 const repo = process.env.GITHUB_REPOSITORY;
@@ -46,7 +46,9 @@ if (mode === "beta") {
   const tag = lastTag("HEAD");
   const base = tag ?? `v${fileVersion()}`;
   list = pullRequests(tag ? `${tag}..HEAD` : "HEAD", repo) ?? changes(tag ? `${tag}..HEAD` : "HEAD");
-  const bump = stableBump(list, process.env.BUMP ?? "");
+  // A release pull request's merge commit has its title on the line after the subject.
+  const title = git("log", "-1", "--format=%b", "HEAD").split("\n")[0];
+  const bump = stableBump(list, process.env.BUMP || titleBump(title, base));
   if (bump) version = bumped(base, bump);
 } else if (mode === "pr") {
   // The newest stable on main, and what this branch has since (with what's merged into main
@@ -55,7 +57,7 @@ if (mode === "beta") {
   const base = tag ?? `v${fileVersion()}`;
   const range = tag ? `${tag}..HEAD` : "HEAD";
   list = pullRequests(range, repo) ?? changes(range);
-  const bump = pullRequestBump(list, process.env.PR_BRANCH ?? "", process.env.BUMP ?? "");
+  const bump = pullRequestBump(list, process.env.PR_BRANCH ?? "", process.env.BUMP || titleBump(process.env.PR_TITLE, base));
   if (bump) version = bumped(base, bump);
 } else {
   throw new Error(`plan.mjs beta | stable | pr, not ${mode}`);
