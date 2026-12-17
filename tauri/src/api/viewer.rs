@@ -25,13 +25,15 @@ pub fn routes() -> Router<SharedState> {
         .route("/audio/buses/:n/listen", get(listen))
 }
 
-/// The buses a viewer can listen to, by name (the screens come from /screens).
+/// The buses a viewer can listen to, by name (the screens come from /screens): the ones with
+/// a Phones output.
 async fn viewer(State(s): State<SharedState>) -> Json<Value> {
     let config = s.audio_config.read().await;
     let buses: Vec<Value> = config
         .buses
         .iter()
         .enumerate()
+        .filter(|(_, b)| b.output(crate::audio::config::OutputKind::Phones).is_some())
         .map(|(i, b)| json!({ "n": i + 1, "name": b.name }))
         .collect();
     Json(json!({ "buses": buses, "rate": ENGINE_RATE }))

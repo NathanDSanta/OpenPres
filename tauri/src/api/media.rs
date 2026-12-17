@@ -284,6 +284,8 @@ async fn create_playlist(State(s): State<SharedState>, Json(mut p): Json<MediaPl
     }
     docs.value.playlists.push(p.clone());
     docs.save()?;
+    drop(docs);
+    super::audio::reroute(&s, |c| c.ensure_media(p.bus)).await?;
     Ok((StatusCode::CREATED, Json(p)))
 }
 
@@ -313,6 +315,8 @@ async fn update_playlist(State(s): State<SharedState>, Path(id): Path<Uuid>, Jso
     *slot = p.clone();
     docs.save()?;
     drop(docs);
+    // Media sounds on buses that have it as an input.
+    super::audio::reroute(&s, |c| c.ensure_media(p.bus)).await?;
     // Settings of a playing playlist apply right away.
     for slot in [Slot::Visual, Slot::Audio] {
         if let Some(state) = s.player.state(slot) {

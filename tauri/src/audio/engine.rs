@@ -11,9 +11,9 @@
 //! with the rest of the system instead of being taken over through raw ALSA.
 
 use super::{
-    config::{input_node_id, output_node_id, AudioConfig, ChannelMode, DeviceTap},
+    config::{input_node_id, output_node_id, AudioConfig, ChannelMode, DeviceTap, InputKind, OutputKind},
     db_to_gain,
-    graph::{Graph, Node},
+    graph::{AppOutput, Graph, Node},
     listen::Feeds,
     resample::Resampler,
     ENGINE_RATE,
@@ -37,6 +37,9 @@ pub struct EngineStatus {
     /// Problems per bus number ("1".."16"): device missing, channel out of range...
     pub input_errors: HashMap<u8, String>,
     pub output_errors: HashMap<u8, String>,
+    /// The same problems by device id, to tell which input or output of a bus has them.
+    pub input_device_errors: HashMap<String, String>,
+    pub output_device_errors: HashMap<String, String>,
     /// Device ids with an open stream.
     pub open_devices: Vec<String>,
     /// The cpal host in use (e.g. PulseAudio, ALSA, WASAPI, CoreAudio).
@@ -132,22 +135,36 @@ impl AudioEngine {
         let mut t = Vec::new();
         for (i, bus) in config.buses.iter().enumerate() {
             let n = i as u8 + 1;
-            if let Some(tap) = &bus.input {
-                t.push((n, Side::Input, tap.clone()));
+            for input in bus.inputs.iter().filter(|i| i.kind == InputKind::Device) {
+                t.push((n, Side::Input, input.tap.clone()));
             }
-            for tap in &bus.outputs {
-                t.push((n, Side::Output, tap.clone()));
+            for output in bus.outputs.iter().filter(|o| o.kind == OutputKind::Device) {
+                t.push((n, Side::Output, output.tap.clone()));
             }
         }
         t
     }
 
     fn apply_levels(&self, config: &AudioConfig) {
+        for (kind, which) in [(OutputKind::Stream, AppOutput::Stream), (OutputKind::Recording, AppOutput::Recording)] {
+            self.graph.buses.set_app(which, config.app_output(kind).map(|(bus, v)| (bus, db_to_gain(v))));
+        }
         for (i, bus) in config.buses.iter().enumerate() {
             let n = i as u8 + 1;
-            self.graph.buses.set(n, db_to_gain(bus.volume_db), bus.muted);
-            if let Some(node) = self.graph.producer(input_node_id(n)) {
-                node.set_gain(db_to_gain(bus.gain_db));
+            // The bus itself only mutes; inputs and outputs have their own levels.
+            self.graph.buses.set(n, 1.0, bus.muted);
+            // The app's own inputs and outputs.
+            self.graph.buses.set_media(n, bus.media().map(|i| db_to_gain(i.gain_db)));
+            self.graph.buses.set_phones(n, bus.output(OutputKind::Phones).map(|o| db_to_gain(o.volume_db)));
+            for (k, input) in bus.inputs.iter().enumerate() {
+                if let Some(node) = self.graph.producer(input_node_id(n, k)) {
+                    node.set_gain(db_to_gain(input.gain_db));
+                }
+            }
+            for (k, output) in bus.outputs.iter().enumerate() {
+                if let Some(node) = self.graph.consumer(output_node_id(n, k)) {
+                    node.set_gain(db_to_gain(output.volume_db));
+                }
             }
         }
     }
@@ -169,7 +186,7 @@ impl AudioEngine {
     /// Closes every audio device (the server is asleep); `apply(config, true)` reopens them.
     pub fn suspend(&self) {
         *self.built.lock().unwrap() = None;
-        let _ = self.tx.lock().unwrap().send(Command::Apply(AudioConfig { buses: Vec::new() }, true));
+        let _ = self.tx.lock().unwrap().send(Command::Apply(AudioConfig { buses: Vec::new(), ..Default::default() }, true));
     }
 
     pub fn shutdown(&self) {
@@ -215,7 +232,7 @@ enum TapSender {
     Output(mpsc::Sender<Vec<OutputTap>>),
 }
 
-/// What the buses want of one device on one side: (bus, output index, tap).
+/// What the buses want of one device on one side: (bus, input or output index, tap).
 type Wanted<'a> = BTreeMap<(Side, String), Vec<(u8, usize, &'a DeviceTap)>>;
 
 fn engine_thread(rx: mpsc::Receiver<Command>, graph: Arc<Graph>, status: Arc<Mutex<EngineStatus>>) {
@@ -257,22 +274,23 @@ fn apply_config(
     let mut ids = HashSet::new();
     for (i, bus) in config.buses.iter().enumerate() {
         let n = i as u8 + 1;
-        if let Some(tap) = &bus.input {
-            let id = input_node_id(n);
+        // Each input is its own producer (with its gain): the bus adds them up.
+        for (k, input) in bus.inputs.iter().enumerate().filter(|(_, i)| i.kind == InputKind::Device) {
+            let id = input_node_id(n, k);
             if graph.producer(id).is_none() {
-                graph.add_producer(Node::new(id, n, db_to_gain(bus.gain_db), false));
+                graph.add_producer(Node::new(id, n, db_to_gain(input.gain_db), false));
             }
             ids.insert(id);
-            wanted.entry((Side::Input, tap.device_id.clone())).or_default().push((n, 0, tap));
+            wanted.entry((Side::Input, input.tap.device_id.clone())).or_default().push((n, k, &input.tap));
         }
-        // Each output of the bus is its own consumer: every one gets the whole mix.
-        for (k, tap) in bus.outputs.iter().enumerate() {
+        // Each output of the bus is its own consumer: every one gets the whole mix, at its volume.
+        for (k, output) in bus.outputs.iter().enumerate().filter(|(_, o)| o.kind == OutputKind::Device) {
             let id = output_node_id(n, k);
             if graph.consumer(id).is_none() {
-                graph.add_consumer(Node::new(id, n, 1.0, false));
+                graph.add_consumer(Node::new(id, n, db_to_gain(output.volume_db), false));
             }
             ids.insert(id);
-            wanted.entry((Side::Output, tap.device_id.clone())).or_default().push((n, k, tap));
+            wanted.entry((Side::Output, output.tap.device_id.clone())).or_default().push((n, k, &output.tap));
         }
     }
 
@@ -299,6 +317,7 @@ fn apply_config(
                 for (n, _, _) in taps {
                     errors(status, *side).insert(*n, message.clone());
                 }
+                device_errors(status, *side).insert(device_id.clone(), message);
             }
         }
     }
@@ -317,6 +336,13 @@ fn errors(status: &mut EngineStatus, side: Side) -> &mut HashMap<u8, String> {
     }
 }
 
+fn device_errors(status: &mut EngineStatus, side: Side) -> &mut HashMap<String, String> {
+    match side {
+        Side::Input => &mut status.input_device_errors,
+        Side::Output => &mut status.output_device_errors,
+    }
+}
+
 /// Gives an open device's running stream its new taps. False if the stream is gone.
 fn hand_over(device: &OpenDevice, side: Side, taps: &[(u8, usize, &DeviceTap)], graph: &Graph, status: &mut EngineStatus) -> bool {
     match (&device.taps, side) {
@@ -328,12 +354,14 @@ fn hand_over(device: &OpenDevice, side: Side, taps: &[(u8, usize, &DeviceTap)], 
 
 fn input_taps(taps: &[(u8, usize, &DeviceTap)], dev_channels: usize, rate: u32, graph: &Graph, status: &mut EngineStatus) -> Vec<InputTap> {
     let mut out = Vec::new();
-    for (n, _, tap) in taps {
+    for (n, k, tap) in taps {
         if tap.channels.iter().any(|c| *c as usize >= dev_channels) {
-            status.input_errors.insert(*n, format!("the device has only {dev_channels} input channels"));
+            let message = format!("the device has only {dev_channels} input channels");
+            status.input_device_errors.insert(tap.device_id.clone(), message.clone());
+            status.input_errors.insert(*n, message);
             continue;
         }
-        if let Some(node) = graph.producer(input_node_id(*n)) {
+        if let Some(node) = graph.producer(input_node_id(*n, *k)) {
             out.push(InputTap {
                 node,
                 channels: tap.channels.iter().map(|c| *c as usize).collect(),
@@ -350,7 +378,9 @@ fn output_taps(taps: &[(u8, usize, &DeviceTap)], dev_channels: usize, rate: u32,
     let mut out = Vec::new();
     for (n, k, tap) in taps {
         if tap.channels.iter().any(|c| *c as usize >= dev_channels) {
-            status.output_errors.insert(*n, format!("the device has only {dev_channels} output channels"));
+            let message = format!("the device has only {dev_channels} output channels");
+            status.output_device_errors.insert(tap.device_id.clone(), message.clone());
+            status.output_errors.insert(*n, message);
             continue;
         }
         if let Some(node) = graph.consumer(output_node_id(*n, *k)) {
@@ -396,6 +426,7 @@ fn open_device(
     let mut numbers: Vec<u8> = taps.iter().map(|(n, _, _)| *n).collect();
     numbers.dedup();
     let failed = Arc::new(AtomicBool::new(false));
+    let id = device_id.to_string();
     let on_error = {
         let status = shared_status.clone();
         let failed = failed.clone();
@@ -404,7 +435,7 @@ fn open_device(
             if !matches!(e.kind(), cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged) {
                 failed.store(true, Ordering::Relaxed);
             }
-            report(&status, &numbers, input, format!("{what} stream error: {e}"));
+            report(&status, &numbers, &id, input, format!("{what} stream error: {e}"));
         }
     };
     let (stream, taps) = if input {
@@ -471,15 +502,13 @@ fn pick_config(
     candidates.first().map(|r| (*r).clone().with_max_sample_rate())
 }
 
-fn report(status: &Arc<Mutex<EngineStatus>>, buses: &[u8], input: bool, message: String) {
+fn report(status: &Arc<Mutex<EngineStatus>>, buses: &[u8], device_id: &str, input: bool, message: String) {
     if let Ok(mut s) = status.lock() {
+        let side = if input { Side::Input } else { Side::Output };
         for n in buses {
-            if input {
-                s.input_errors.insert(*n, message.clone());
-            } else {
-                s.output_errors.insert(*n, message.clone());
-            }
+            errors(&mut s, side).insert(*n, message.clone());
         }
+        device_errors(&mut s, side).insert(device_id.to_string(), message);
     }
 }
 
@@ -600,11 +629,15 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::config::BusConfig;
+    use crate::audio::config::{BusConfig, BusOutput};
     use std::{process::Command as Shell, time::Duration};
 
     fn tap(device_id: &str, channels: &[u16]) -> DeviceTap {
         DeviceTap { device_id: device_id.into(), mode: if channels.len() == 1 { ChannelMode::Mono } else { ChannelMode::Stereo }, channels: channels.to_vec() }
+    }
+
+    fn out(tap: DeviceTap) -> BusOutput {
+        BusOutput { tap, volume_db: 0.0, kind: Default::default() }
     }
 
     /// PulseAudio's playback streams: the sink each plays on, by stream index.
@@ -644,9 +677,9 @@ mod tests {
     fn every_device_a_bus_uses_opens() {
         let id = |name: &str| host().output_devices().unwrap().find(|d| device_name(d).as_deref() == Some(name)).and_then(|d| device_id(&d)).unwrap();
         let tap = |device: String| DeviceTap { device_id: device, mode: ChannelMode::Stereo, channels: vec![0, 1] };
-        let mut config = AudioConfig { buses: (1..=2).map(|_| serde_json::from_str::<BusConfig>("{}").unwrap()).collect() };
-        config.buses[0].outputs = vec![tap(id("PA_A"))];
-        config.buses[1].outputs = vec![tap(id("REC_B"))];
+        let mut config = AudioConfig { buses: (1..=2).map(|_| serde_json::from_str::<BusConfig>("{}").unwrap()).collect(), ..Default::default() };
+        config.buses[0].outputs = vec![out(tap(id("PA_A")))];
+        config.buses[1].outputs = vec![out(tap(id("REC_B")))];
         let engine = AudioEngine::start();
         engine.apply(&config, true);
         std::thread::sleep(Duration::from_millis(500));
@@ -666,9 +699,9 @@ mod tests {
         let (pa, rec, desk) = (device("PA_A"), device("REC_B"), device("DESK_C"));
         let (pa_n, rec_n, desk_n) = (sink_number("pa_a"), sink_number("rec_b"), sink_number("desk_c"));
         let engine = AudioEngine::start();
-        let mut config = AudioConfig { buses: (1..=2).map(|_| serde_json::from_str::<BusConfig>("{}").unwrap()).collect() };
-        config.buses[0].outputs = vec![tap(&pa, &[0, 1])];
-        config.buses[1].outputs = vec![tap(&rec, &[0, 1])];
+        let mut config = AudioConfig { buses: (1..=2).map(|_| serde_json::from_str::<BusConfig>("{}").unwrap()).collect(), ..Default::default() };
+        config.buses[0].outputs = vec![out(tap(&pa, &[0, 1]))];
+        config.buses[1].outputs = vec![out(tap(&rec, &[0, 1]))];
         settle(&engine, &config, true);
         let first = playing();
         let mut sinks: Vec<String> = first.iter().map(|(_, s)| s.clone()).collect();
@@ -679,20 +712,20 @@ mod tests {
         let pa_stream = first.iter().find(|(_, s)| *s == pa_n).unwrap().0;
 
         // Other channels of the same device: nothing reopens.
-        config.buses[1].outputs = vec![tap(&rec, &[1])];
+        config.buses[1].outputs = vec![out(tap(&rec, &[1]))];
         settle(&engine, &config, false);
         assert_eq!(playing(), first, "REC_B was reopened, or PA_A");
         assert!(engine.status().output_errors.is_empty(), "{:?}", engine.status());
 
         // A second output on another device: only that one opens.
-        config.buses[1].outputs.push(tap(&desk, &[0]));
+        config.buses[1].outputs.push(out(tap(&desk, &[0])));
         settle(&engine, &config, false);
         let now = playing();
         assert!(first.iter().all(|f| now.contains(f)), "{now:?}");
         assert!(now.iter().any(|(_, s)| *s == desk_n), "{now:?}");
 
         // A device no bus uses closes; the others carry on.
-        config.buses[1].outputs = vec![tap(&desk, &[0, 1])];
+        config.buses[1].outputs = vec![out(tap(&desk, &[0, 1]))];
         settle(&engine, &config, false);
         let now = playing();
         assert!(now.iter().any(|(i, _)| *i == pa_stream), "PA_A was reopened: {now:?}");

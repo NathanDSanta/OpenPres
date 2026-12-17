@@ -5,7 +5,15 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, pullRequestBump, readiness, rulesFromEnv, stableBump, versionForms } from "./lib.mjs";
+import { betaTags, bumpOf, bumped, changes, fileVersion, lastBetaTag, nextBeta, parseTitle, notes, pickPullRequests, pullRequestBump, readiness, rulesFromEnv, stableBump, titleBump, versionForms } from "./lib.mjs";
+
+test("a release pull request can ask for a major release", () => {
+  assert.equal(titleBump("Release v1.0.0", "v0.12.0"), "major");
+  assert.equal(titleBump("Release v0.13.0", "v0.12.0"), "");
+  assert.equal(titleBump("Release v3.0.0", "v1.4.2"), "", "only the next major");
+  assert.equal(titleBump(undefined, "v0.12.0"), "");
+  assert.equal(pullRequestBump([], "develop", titleBump("Release v1.0.0", "v0.12.0")), "major");
+});
 
 test("titles", () => {
   assert.deepEqual(parseTitle("feat(stream)!: New thing"), { type: "feat", scope: "stream", breaking: true, text: "New thing" });
@@ -67,6 +75,52 @@ test("pull requests from GitHub: the ones in the range, each once, without relea
   const hotfix = pickPullRequests(prs, new Set(["m17"]));
   assert.deepEqual(hotfix.map((c) => c.number), [17]);
   assert.equal(bumpOf(hotfix), "major");
+});
+
+test("pull requests a hotfix already released aren't listed again", () => {
+  const pr = (number, title, head, sha) => ({ number, title, head: { ref: head, sha }, base: { ref: "develop" }, merge_commit_sha: `m${number}`, merged_at: "2026-12-10T10:00:00Z", body: "" });
+  const prs = [pr(20, "perf: Faster lists", "perf/lists", "a20"), pr(21, "feat: Playlists", "feature/playlists", "a21")];
+  // #20 went out in a hotfix, cherry-picked from its merge commit.
+  const next = pickPullRequests(prs, new Set(["a20", "m20", "a21", "m21"]), new Set(["m20"]));
+  assert.deepEqual(next.map((c) => c.number), [21]);
+});
+
+test("commit messages: a pull request cherry-picked into a hotfix isn't listed again", () => {
+  const dir = mkdtempSync(join(tmpdir(), "release-"));
+  const run = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  const cwd = process.cwd();
+  try {
+    run("init", "-q", "-b", "main");
+    run("config", "user.email", "t@t");
+    run("config", "user.name", "t");
+    run("commit", "-q", "--allow-empty", "-m", "start");
+    run("tag", "v1.0.0");
+    run("checkout", "-q", "-b", "develop");
+    run("checkout", "-q", "-b", "perf/lists");
+    run("commit", "-q", "--allow-empty", "-m", "perf: Faster lists");
+    run("checkout", "-q", "develop");
+    run("merge", "-q", "--no-ff", "perf/lists", "-m", "Merge pull request #20 from owner/perf/lists", "-m", "perf: Faster lists");
+    const merged = run("rev-parse", "HEAD");
+    // The hotfix: the merge cherry-picked into main, released as 1.0.1, and main back into develop.
+    run("checkout", "-q", "main");
+    // Titled like the pull request, as hotfixes are.
+    run("commit", "-q", "--allow-empty", "-m", "perf: Faster lists", "-m", `From #20 (cherry picked from commit ${merged})`);
+    run("tag", "v1.0.1");
+    run("checkout", "-q", "develop");
+    run("merge", "-q", "--no-ff", "main", "-m", "Merge branch 'main' into develop (hotfix 1.0.1)");
+    run("checkout", "-q", "-b", "feature/playlists");
+    run("commit", "-q", "--allow-empty", "-m", "feat: Playlists");
+    run("checkout", "-q", "develop");
+    run("merge", "-q", "--no-ff", "feature/playlists", "-m", "Merge pull request #21 from owner/feature/playlists", "-m", "feat: Playlists");
+    process.chdir(dir);
+    assert.deepEqual(changes("v1.0.1..HEAD").map((c) => c.number), [21]);
+    assert.deepEqual(changes(["HEAD", "^v1.0.1"]).map((c) => c.number), [21]);
+    // Before the hotfix's tag, #20 is still new.
+    assert.deepEqual(changes("v1.0.0..HEAD").map((c) => c.number), [21, 20]);
+  } finally {
+    process.chdir(cwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("commit messages: a merge without the PR's title uses the commits it brought", () => {
@@ -241,6 +295,8 @@ test("plan.mjs through betas, a release and a hotfix", () => {
     g("checkout", "-q", "main");
     g("merge", "-q", "--no-ff", "develop", "-m", "Merge pull request #91 from o/develop", "-m", "Release v1.0.0");
     assert.equal(run("stable", { BUMP: "major" }).version, "1.0.0");
+    assert.equal(run("stable").version, "1.0.0", "a release PR titled Release v1.0.0 asks for it");
+    g("commit", "-q", "--allow-empty", "--amend", "-m", "Merge pull request #91 from o/develop", "-m", "Release v0.8.0");
     assert.equal(run("stable").version, "0.8.0");
   } finally {
     rmSync(dir, { recursive: true, force: true });

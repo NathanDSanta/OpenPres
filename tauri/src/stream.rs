@@ -8,7 +8,7 @@
 //! (x264 or the graphics card's encoder, encoders.rs) and sends them out.
 
 use crate::{
-    audio::{Graph, Node, ENGINE_RATE},
+    audio::{graph::AppOutput, Graph, Node, ENGINE_RATE},
     compositor::{CameraSource, Compositor, Overlay, OverlayCell, Stats},
     encoders::{self, Encoder},
     error::AppError,
@@ -119,6 +119,38 @@ impl StreamSettings {
     }
 }
 
+/// The least YouTube asks for (kbit/s, H.264) at this size and frame rate, from its help page
+/// "Choose live encoder settings, bitrates, and resolutions". Below it YouTube Studio warns
+/// that the bitrate is low.
+pub fn youtube_minimum_kbps(width: u32, height: u32, fps: u32) -> u32 {
+    // The short side: a portrait 1080 × 1920 stream is 1080p too.
+    let lines = width.min(height);
+    let fast = fps > 30;
+    match lines {
+        2160.. => if fast { 14_000 } else { 11_000 },
+        1440.. => if fast { 8_000 } else { 7_000 },
+        1080.. => if fast { 6_000 } else { 5_000 },
+        720.. => 3_000,
+        _ => 400,
+    }
+}
+
+fn sends_to_youtube(rtmp_url: &str) -> bool {
+    rtmp_url.to_ascii_lowercase().contains(".youtube.com")
+}
+
+impl StreamSettings {
+    /// The video bitrate sent: the one set, raised to YouTube's minimum when streaming there
+    /// (settings saved before, or with a size changed since).
+    pub fn sent_video_kbps(&self, streaming: bool) -> u32 {
+        if streaming && sends_to_youtube(&self.rtmp_url) {
+            self.video_kbps.max(youtube_minimum_kbps(self.width, self.height, self.fps))
+        } else {
+            self.video_kbps
+        }
+    }
+}
+
 /// What the main window must draw while the stream runs.
 #[derive(Debug, Clone, Serialize)]
 pub struct StreamVideo {
@@ -169,7 +201,8 @@ struct Running {
     child: Arc<Mutex<Child>>,
     stop: Arc<AtomicBool>,
     feed: Arc<Feed>,
-    sink: Uuid,
+    /// The sound's nodes in the graph (the stream's, the recording's).
+    sinks: Vec<Uuid>,
     video: StreamVideo,
 }
 
@@ -265,9 +298,20 @@ impl StreamManager {
         };
 
         let channels: u8 = if settings.mono { 1 } else { 2 };
+        let kbps = settings.sent_video_kbps(rtmp);
+        if kbps != settings.video_kbps {
+            tracing::info!(
+                target: "ffmpeg",
+                "{} kbps is below YouTube's minimum for {}x{} {} fps: sending {kbps} kbps",
+                settings.video_kbps,
+                settings.width,
+                settings.height,
+                settings.fps,
+            );
+        }
         let params = encoders::Params {
             fps: settings.fps,
-            kbps: settings.video_kbps,
+            kbps,
             constant: rtmp,
             preset: settings.x264_preset.clone(),
             filler: rtmp && encoders::filler(ffmpeg, encoder),
@@ -290,6 +334,7 @@ impl StreamManager {
         );
         match (rtmp, &recording) {
             (true, Some(file)) => {
+                // Two sounds: the stream's (first) and the recording's (second).
                 cmd.args(["-f", "tee"]).arg(tee_outputs(&rtmp_target, &file.display().to_string()));
             }
             (true, None) => {
@@ -317,7 +362,7 @@ impl StreamManager {
             settings.width,
             settings.height,
             settings.fps,
-            settings.video_kbps,
+            kbps,
             encoder.label(),
             hide_key(&format!("{cmd:?}")),
         );
@@ -355,6 +400,7 @@ impl StreamManager {
             pixel_format: PixelFormat::I420,
             sample_rate: ENGINE_RATE,
             channels,
+            audio_tracks: if rtmp && recording.is_some() { 2 } else { 1 },
         };
         {
             // Feed -> ffmpeg's stdin. Ending (stop, or ffmpeg gone) closes the pipe, which
@@ -382,16 +428,25 @@ impl StreamManager {
             stats,
         );
 
-        // Bus audio, in 10 ms blocks on the same clock.
-        let sink = Node::new(Uuid::new_v4(), settings.bus, 1.0, false);
-        let sink_id = sink.id;
-        graph.add_consumer(sink.clone());
-        {
-            let (feed, stop) = (feed.clone(), stop.clone());
+        // The sound of the buses whose outputs are the stream and the recording, in 10 ms
+        // blocks on the same clock. Streaming and recording at once, each gets its own.
+        let mut sounds = Vec::new();
+        if rtmp {
+            sounds.push((AppOutput::Stream, mkv::AUDIO_TRACK));
+        }
+        if recording.is_some() {
+            sounds.push((AppOutput::Recording, if rtmp { mkv::SECOND_AUDIO_TRACK } else { mkv::AUDIO_TRACK }));
+        }
+        let mut sinks = Vec::new();
+        for (which, track) in sounds {
+            let sink = Node::new(app_node_id(which), graph.buses.app(which).0, 0.0, false);
+            sinks.push(sink.id);
+            graph.add_consumer(sink.clone());
+            let (feed, stop, graph) = (feed.clone(), stop.clone(), graph.clone());
             let mono = settings.mono;
             thread::Builder::new()
                 .name("stream-audio".into())
-                .spawn(move || feed_audio(feed, sink, mono, start, stop))
+                .spawn(move || feed_audio(feed, track, &graph, which, sink, mono, start, stop))
                 .ok();
         }
 
@@ -500,7 +555,7 @@ impl StreamManager {
             child,
             stop: stop.clone(),
             feed,
-            sink: sink_id,
+            sinks,
             video: StreamVideo { screen_id, width: settings.width, height: settings.height, fps: settings.fps },
         });
         drop(running);
@@ -545,7 +600,9 @@ impl StreamManager {
                     thread::sleep(Duration::from_millis(100));
                 }
             });
-            graph.remove(r.sink);
+            for id in r.sinks {
+                graph.remove(id);
+            }
         }
         {
             let mut s = self.status.lock().unwrap();
@@ -561,7 +618,9 @@ impl StreamManager {
         let mut running = self.running.lock().unwrap();
         if running.as_ref().is_some_and(|r| r.stop.load(Ordering::Relaxed)) {
             if let Some(r) = running.take() {
-                graph.remove(r.sink);
+                for id in r.sinks {
+                    graph.remove(id);
+                }
             }
         }
     }
@@ -578,7 +637,16 @@ fn progress_entry(line: &str) -> Option<(&str, &str)> {
 
 /// The bus's sound in 10 ms blocks, each stamped with its time on the stream's clock. A
 /// stall (the computer was busy) leaves a short gap rather than delaying the sound.
-fn feed_audio(feed: Arc<Feed>, sink: Arc<Node>, mono: bool, start: Instant, stop: Arc<AtomicBool>) {
+/// The graph node of the stream's (or the recording's) sound: always the same, for its meter.
+pub fn app_node_id(which: AppOutput) -> Uuid {
+    Uuid::from_u128(match which {
+        AppOutput::Stream => 0x0a0d_3001,
+        AppOutput::Recording => 0x0a0d_3002,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn feed_audio(feed: Arc<Feed>, track: u8, graph: &Graph, which: AppOutput, sink: Arc<Node>, mono: bool, start: Instant, stop: Arc<AtomicBool>) {
     let block_frames = (ENGINE_RATE / 100) as usize; // 10 ms
     let mut block = vec![0f32; block_frames * 2];
     let mut index: u64 = 0;
@@ -591,6 +659,10 @@ fn feed_audio(feed: Arc<Feed>, sink: Arc<Node>, mono: bool, start: Instant, stop
         if due - index > 50 {
             index = due - 1;
         }
+        // Follows the Audio page: the bus that has this output, at its volume (none: silence).
+        let (bus, gain) = graph.buses.app(which);
+        graph.set_bus(sink.id, bus);
+        sink.set_gain(gain);
         sink.consume(&mut block);
         let mut bytes: Vec<u8> = Vec::with_capacity(block_frames * if mono { 2 } else { 4 });
         for frame in block.chunks_exact(2) {
@@ -605,7 +677,7 @@ fn feed_audio(feed: Arc<Feed>, sink: Arc<Node>, mono: bool, start: Instant, stop
                 write(frame[1]);
             }
         }
-        feed.audio(mkv::ticks_of_ms(index as f64 * 10.0), bytes);
+        feed.audio(track, mkv::ticks_of_ms(index as f64 * 10.0), bytes);
         index += 1;
     }
 }
@@ -629,7 +701,7 @@ mod tests {
         );
         assert_eq!(
             arg,
-            r"[f=flv:onfail=ignore]'rtmp://a.rtmp.youtube.com/live2/abcd-efgh'|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]'C:\Users\Ana\Videos\OpenPres\OpenPres 2026-12-03 18-00-00.mp4'"
+            r"[select=\'v:0,a:0\':f=flv:onfail=ignore]'rtmp://a.rtmp.youtube.com/live2/abcd-efgh'|[select=\'v:0,a:1\':f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]'C:\Users\Ana\Videos\OpenPres\OpenPres 2026-12-03 18-00-00.mp4'"
         );
         assert_eq!(super::tee_quote("it's"), r"'it'\''s'");
     }
@@ -647,7 +719,10 @@ mod tests {
         let live = dir.join("live.flv");
         let file = dir.join("OpenPres 2026-12-03 18-00-00.mp4");
         let status = std::process::Command::new(&ffmpeg)
-            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30", "-t", "1", "-map", "0:v"])
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:r=30"])
+            // The stream's sound and the recording's: each goes to its own output.
+            .args(["-f", "lavfi", "-i", "sine=440:sample_rate=48000", "-f", "lavfi", "-i", "sine=880:sample_rate=48000"])
+            .args(["-t", "1", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:a", "aac"])
             .args(["-c:v", "libx264", "-preset", "ultrafast", "-flags", "+global_header", "-f", "tee"])
             .arg(super::tee_outputs(&live.display().to_string(), &file.display().to_string()))
             .status()
@@ -655,7 +730,60 @@ mod tests {
         assert!(status.success());
         assert!(std::fs::metadata(&live).unwrap().len() > 0);
         assert!(std::fs::metadata(&file).unwrap().len() > 0);
+        // How loud 880 Hz is in each: only the recording has it.
+        let loud_880 = |path: &std::path::Path| {
+            let out = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-i"])
+                .arg(path)
+                .args(["-af", "bandpass=f=880:w=50,volumedetect", "-f", "null", "-"])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stderr).to_string();
+            let mean = text.split("mean_volume: ").nth(1).and_then(|t| t.split(' ').next()).and_then(|v| v.parse::<f64>().ok());
+            mean.unwrap_or_else(|| panic!("{text}"))
+        };
+        assert!(loud_880(&live) < -45.0, "the stream has the first sound");
+        assert!(loud_880(&file) > -30.0, "the recording has the second");
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn youtube_minimums_follow_size_and_frame_rate() {
+        use super::youtube_minimum_kbps as min;
+        assert_eq!(min(1280, 720, 30), 3000);
+        assert_eq!(min(1280, 720, 60), 3000);
+        assert_eq!(min(1920, 1080, 30), 5000);
+        assert_eq!(min(1920, 1080, 25), 5000);
+        assert_eq!(min(1920, 1080, 60), 6000);
+        assert_eq!(min(1080, 1920, 30), 5000);
+        assert_eq!(min(2560, 1440, 30), 7000);
+        assert_eq!(min(2560, 1440, 50), 8000);
+        assert_eq!(min(3840, 2160, 30), 11_000);
+        assert_eq!(min(3840, 2160, 60), 14_000);
+        assert_eq!(min(854, 480, 30), 400);
+    }
+
+    #[test]
+    fn a_low_bitrate_is_raised_only_for_youtube() {
+        let s = |url: &str, kbps: u32| super::StreamSettings {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            video_kbps: kbps,
+            rtmp_url: url.into(),
+            ..Default::default()
+        };
+        let youtube = "rtmp://a.rtmp.youtube.com/live2";
+        assert_eq!(s(youtube, 4500).sent_video_kbps(true), 5000);
+        assert_eq!(s("rtmps://a.rtmps.youtube.com:443/live2", 4500).sent_video_kbps(true), 5000);
+        assert_eq!(s("rtmp://b.rtmp.youtube.com/live2?backup=1", 2000).sent_video_kbps(true), 5000);
+        // Higher stays as set; recording only, or another service, are as set.
+        assert_eq!(s(youtube, 8000).sent_video_kbps(true), 8000);
+        assert_eq!(s(youtube, 4500).sent_video_kbps(false), 4500);
+        assert_eq!(s("rtmp://live.twitch.tv/app", 2500).sent_video_kbps(true), 2500);
+        // The default (720p30, 4500) is already above YouTube's minimum.
+        let default = super::StreamSettings::default();
+        assert_eq!(default.sent_video_kbps(true), default.video_kbps);
     }
 
     #[test]
@@ -718,7 +846,7 @@ impl RecordingRate {
 /// (`C:\Users\…`) lost its backslashes and became a relative path ffmpeg couldn't open.
 fn tee_outputs(rtmp_target: &str, file: &str) -> String {
     format!(
-        "[f=flv:onfail=ignore]{}|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{}",
+        r"[select=\'v:0,a:0\':f=flv:onfail=ignore]{}|[select=\'v:0,a:1\':f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]{}",
         tee_quote(rtmp_target),
         tee_quote(file)
     )

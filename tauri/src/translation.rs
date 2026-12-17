@@ -280,6 +280,11 @@ impl Translation {
         Ok(Self { doc: RwLock::new(doc), changes })
     }
 
+    /// The settings, without waiting (at start-up).
+    pub fn current(&self) -> TranslationSettings {
+        self.changes.borrow().clone()
+    }
+
     pub async fn settings(&self) -> TranslationSettings {
         self.doc.read().await.value.clone()
     }
